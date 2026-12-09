@@ -9,7 +9,7 @@ A small macOS app that runs a Linux VM (Apple Virtualization.framework) with acc
 ## Install from GitHub
 Once a release is published (see "Publishing" below):
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Zeshan495/MacBox/main/install.sh | MACBOX_REPO=OWNER/MacBox bash
+curl -fsSL https://raw.githubusercontent.com/Zeshan495/MacBox/main/install.sh | MACBOX_REPO=Zeshan495/MacBox bash
 ```
 This downloads the latest universal build (Apple Silicon + Intel), verifies its checksum, installs it to `/Applications`, and clears the quarantine flag (the app is ad-hoc signed, not notarized). Or download `MacBox.zip` from the Releases page and drag the app to Applications; the first launch then needs right-click > Open.
 
