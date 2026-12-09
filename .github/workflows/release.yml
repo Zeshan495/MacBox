@@ -1,0 +1,36 @@
+name: Build and release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build universal app (Apple Silicon + Intel)
+        run: bash scripts/build.sh
+
+      - name: Package
+        run: |
+          cd build
+          ditto -c -k --keepParent MacBox.app MacBox.zip
+          shasum -a 256 MacBox.zip > MacBox.zip.sha256
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacBox
+          path: build/MacBox.zip*
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" build/MacBox.zip build/MacBox.zip.sha256 --generate-notes
