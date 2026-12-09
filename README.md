@@ -1,0 +1,52 @@
+# MacBox v0.1
+
+A small macOS app that runs a Linux VM (Apple Virtualization.framework) with access to **one** project folder and **no network by default**. Works on Apple Silicon (ARM64 Linux guest) and Intel (x86_64 Linux guest).
+
+## Requirements
+- macOS 13 or newer
+- Xcode command line tools: `xcode-select --install`
+
+## Install from GitHub
+Once a release is published (see "Publishing" below):
+```bash
+curl -fsSL https://raw.githubusercontent.com/OWNER/MacBox/main/install.sh | MACBOX_REPO=OWNER/MacBox bash
+```
+This downloads the latest universal build (Apple Silicon + Intel), verifies its checksum, installs it to `/Applications`, and clears the quarantine flag (the app is ad-hoc signed, not notarized). Or download `MacBox.zip` from the Releases page and drag the app to Applications; the first launch then needs right-click > Open.
+
+## Publishing (maintainer)
+```bash
+git tag v0.1.0 && git push origin main --tags
+```
+The GitHub Actions workflow builds the universal app on a macOS runner and attaches `MacBox.zip` to a new Release.
+
+## Build from source
+```bash
+cd MacBox
+./scripts/build.sh        # builds build/MacBox.app, signed with the virtualization entitlement
+./scripts/fetch-iso.sh    # downloads + verifies the Alpine ISO matching your Mac's architecture
+open build/MacBox.app
+```
+
+## First sandbox
+1. **New sandbox** → pick a project folder, leave internet off, choose the downloaded Alpine ISO from `~/Library/Application Support/MacBox/images/`.
+2. **Start**. The Display tab shows the VM. Log in as `root` (no password) on the Alpine live ISO.
+3. Install to the VM disk: run `setup-alpine`, answer the prompts, choose `sys` mode on `vda`, then power off.
+4. Menu (…) → **Detach installer ISO**, then **Start** again. It now boots from its own disk.
+5. In the guest, mount your project: `mkdir -p /mnt/workspace && mount -t virtiofs workspace /mnt/workspace`
+6. Installing agent tooling (Node, Python, your CLI agent) needs the internet. Either enable NAT for that setup session, or do it with the sandbox network on and turn it back off afterwards via a new sandbox cloned from the prepared disk (v0.1 has no clone button yet).
+
+## What is enforced (on the host, not by the agent's good behaviour)
+- Exactly one virtiofs share, validated first: refuses `/`, your home folder or any parent of it, Desktop/Documents/Downloads/Library themselves, system paths, and folders containing `.ssh`, `.aws`, `.gnupg`, `.kube`, etc.
+- No network device unless you turn it on.
+- No clipboard, audio, USB passthrough, bridged networking or extra shares are ever added.
+- Reset wipes the guest disk; Delete removes the VM. Your project folder is never touched by either.
+- Per-sandbox audit log (start/stop/permissions, no file contents).
+
+## Not done yet (honest list)
+- Domain allow-listing. v0.1 network is all or nothing (NAT).
+- Guest-side agent runner and a streaming terminal (use the Display tab; serial log is read-only).
+- Sandbox clone/snapshot, clipboard grant, multiple agents.
+- VM-level isolation tests. Unit tests cover the folder-sharing policy (`swift test`); none of this has been security-reviewed.
+- The file-share check is a path-based guard, not a defence against a hostile project folder that you chose yourself.
+
+Data lives in `~/Library/Application Support/MacBox/`.
