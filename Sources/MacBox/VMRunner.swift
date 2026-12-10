@@ -28,6 +28,7 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
     private var pkgTotal = 0
     private var pkgUnpacked = 0
     private var pkgConfigured = 0
+    private var pkgFetched = 0
 
     private var sandboxID: UUID?
     private var serialOut: Pipe?
@@ -44,7 +45,7 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
         setupFailed = false
         startedAt = nil
         setupProgress = nil
-        pkgTotal = 0; pkgUnpacked = 0; pkgConfigured = 0
+        pkgTotal = 0; pkgUnpacked = 0; pkgConfigured = 0; pkgFetched = 0
         sandboxID = s.id
 
         do {
@@ -277,8 +278,17 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
         }
         pkgUnpacked += text.components(separatedBy: "Unpacking ").count - 1
         pkgConfigured += text.components(separatedBy: "Setting up ").count - 1
+        // apt downloads everything first ("Get:N ..."), then unpacks and configures.
+        if pkgTotal > 0, let re = try? NSRegularExpression(pattern: #"Get:(\d+) "#) {
+            let ns = text as NSString
+            for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                if let n = Int(ns.substring(with: m.range(at: 1))) { pkgFetched = max(pkgFetched, n) }
+            }
+        }
         if pkgTotal > 0 {
-            setupProgress = min(0.98, Double(pkgUnpacked + pkgConfigured) / Double(2 * pkgTotal))
+            let download = min(1.0, Double(pkgFetched) / Double(pkgTotal))
+            let install = min(1.0, Double(pkgUnpacked + pkgConfigured) / Double(2 * pkgTotal))
+            setupProgress = min(0.98, 0.4 * download + 0.6 * install)
         }
     }
 

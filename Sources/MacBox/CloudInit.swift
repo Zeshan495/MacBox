@@ -7,8 +7,9 @@ import Foundation
 enum CloudInit {
     static func userData(for s: SandboxConfig) -> String {
         let chosen = Set(s.apps ?? AppCatalog.defaultIDs)
-        var packages = ["xorg", "xfce4", "lightdm", "lightdm-gtk-greeter", "xfce4-terminal", "mousepad",
-                        "dbus-x11", "fonts-dejavu", "ca-certificates", "tor", "iptables"]
+        var packages = ["xserver-xorg-core", "xserver-xorg-input-libinput", "xfce4", "lightdm", "lightdm-gtk-greeter",
+                        "xfce4-terminal", "mousepad", "dbus-x11", "dbus-user-session", "libpam-systemd",
+                        "fonts-dejavu", "ca-certificates", "tor", "iptables"]
         for app in AppCatalog.all where chosen.contains(app.id) {
             packages.append(contentsOf: app.packages)
         }
@@ -42,6 +43,14 @@ enum CloudInit {
         ]
         lines += [
             "write_files:",
+            "  - path: /etc/apt/apt.conf.d/99macbox",
+            "    content: |",
+            "      APT::Install-Recommends \"false\";",
+            "      APT::Install-Suggests \"false\";",
+            "      Acquire::Retries \"3\";",
+            "      Acquire::http::Timeout \"30\";",
+            "      Acquire::https::Timeout \"30\";",
+            "      Acquire::ForceIPv4 \"true\";",
             "  - path: /etc/lightdm/lightdm.conf.d/50-macbox.conf",
             "    content: |",
             "      [Seat:*]",

@@ -388,7 +388,7 @@ struct SandboxDetailView: View {
             } else if runner.state == .running && firstRun {
                 VStack(alignment: .leading, spacing: 6) {
                     if let p = runner.setupProgress {
-                        ProgressView(value: p) { Text("Installing your apps… \(Int(p * 100))%").font(.callout.bold()) }
+                        ProgressView(value: p) { Text("Downloading and installing your apps… \(Int(p * 100))%").font(.callout.bold()) }
                     } else {
                         ProgressView { Text("Downloading and preparing… (the percentage appears soon)").font(.callout.bold()) }
                     }
