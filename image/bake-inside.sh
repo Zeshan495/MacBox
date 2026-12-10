@@ -10,7 +10,7 @@ PACKAGES=(
   # apps
   firefox-esr
   # network + privacy
-  ca-certificates tor iptables systemd-resolved
+  ca-certificates tor obfs4proxy iptables systemd-resolved
   # tools for AI coding agents
   sudo git curl python3 python3-pip python3-venv nodejs npm
 )
@@ -29,7 +29,8 @@ rm -rf /var/lib/apt/lists/*
 
 # Desktop user (auto-login, no password prompt).
 groupadd -rf autologin
-useradd -m -s /bin/bash -G sudo,autologin agent
+# systemd-journal: lets the user read system logs (e.g. Tor status) without admin rights.
+useradd -m -s /bin/bash -G sudo,autologin,systemd-journal agent
 echo 'agent:macbox' | chpasswd
 install -d -o agent -g agent /home/agent/Shared
 echo 'workspace /home/agent/Shared virtiofs defaults,nofail 0 0' >> /etc/fstab
@@ -39,7 +40,6 @@ chmod 0440 /etc/sudoers.d/90-macbox-agent
 chmod 0750 /etc/sudoers.d
 visudo -cf /etc/sudoers.d/90-macbox-agent
 chmod 0755 /usr/local/sbin/macbox-net
-cp /etc/macbox/torrc /etc/tor/torrc
 
 # Networking: systemd-networkd + resolved, instead of the cloud defaults.
 rm -f /etc/network/interfaces.d/50-cloud-init /etc/netplan/*.yaml 2>/dev/null || true

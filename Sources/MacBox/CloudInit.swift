@@ -45,7 +45,26 @@ enum CloudInit {
     static func makeConfigDisk(for s: SandboxConfig) throws {
         let allowed: Set<String> = ["off", "direct", "tor"]
         let mode = allowed.contains(s.netMode) ? s.netMode : "off"
-        try buildISO(volume: "MACBOXCFG", files: ["mode": mode], output: Paths.config(forDisk: s.id))
+        var files = ["mode": mode, "policy.sh": PolicyScript.text]
+        let bridges = cleanBridges(s.torBridges ?? "")
+        if !bridges.isEmpty { files["bridges"] = bridges + "\n" }
+        try buildISO(volume: "MACBOXCFG", files: files, output: Paths.config(forDisk: s.id))
+    }
+
+    /// Keeps only well-formed bridge lines ("obfs4 IP:PORT FINGERPRINT cert=... iat-mode=0" or a
+    /// plain "IP:PORT FINGERPRINT"), so nothing else can be injected into Tor's settings.
+    static func cleanBridges(_ text: String) -> String {
+        let allowed = CharacterSet(charactersIn:
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .:=+/_-[]")
+        return text.split(whereSeparator: \.isNewline).compactMap { raw -> String? in
+            var line = raw.trimmingCharacters(in: .whitespaces)
+            if line.lowercased().hasPrefix("bridge ") { line = String(line.dropFirst(7)) }
+            guard !line.isEmpty,
+                  line.unicodeScalars.allSatisfy({ allowed.contains($0) }),
+                  line.hasPrefix("obfs4 ") || line.first?.isNumber == true || line.first == "["
+            else { return nil }
+            return line
+        }.joined(separator: "\n")
     }
 
     /// Builds a small read-only ISO with the given volume label and files.

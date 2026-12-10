@@ -21,6 +21,8 @@ struct SandboxConfig: Codable, Identifiable, Hashable {
     var setupDone: Bool? = nil
     /// When the internet is on: send ALL traffic through the Tor network.
     var torMode: Bool? = nil
+    /// Optional Tor bridge lines (from bridges.torproject.org) for networks that block Tor.
+    var torBridges: String? = nil
     var createdAt = Date()
 
     var hasSharedFolder: Bool { !projectPath.isEmpty }
@@ -66,7 +68,7 @@ enum AppConfig {
     static let imageName = "linux-amd64"
     #endif
     /// Bump when the disk layout changes so the app fetches the new disk.
-    static let imageVersion = 2
+    static let imageVersion = 3
     static var imageBase: String { "https://github.com/\(repo)/releases/latest/download" }
 }
 

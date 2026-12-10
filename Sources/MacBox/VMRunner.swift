@@ -23,6 +23,9 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
     /// True if the guest reported that installing the apps failed (usually no internet).
     @Published private(set) var setupFailed = false
     @Published private(set) var startedAt: Date?
+    /// Tor bootstrap progress (0...100) reported by the box, and the latest Tor warning.
+    @Published private(set) var torProgress: Int?
+    @Published private(set) var torWarning: String?
     /// 0...1 while apps are being installed; nil until the guest reports how many packages there are.
     @Published private(set) var setupProgress: Double?
     private var pkgTotal = 0
@@ -44,6 +47,8 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
         setupComplete = false
         setupFailed = false
         startedAt = nil
+        torProgress = nil
+        torWarning = nil
         setupProgress = nil
         pkgTotal = 0; pkgUnpacked = 0; pkgConfigured = 0; pkgFetched = 0
         sandboxID = s.id
@@ -263,6 +268,7 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
     private func appendConsole(_ text: String) {
         consoleLog.append(text)
         trackSetup(text)
+        trackTor(text)
         if !setupComplete, consoleLog.contains("MACBOX_SETUP_COMPLETE") { setupComplete = true }
         if !setupFailed, text.contains("MACBOX_SETUP_FAILED") { setupFailed = true }
         if consoleLog.count > 200_000 { consoleLog = String(consoleLog.suffix(150_000)) }
@@ -289,6 +295,23 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
             let download = min(1.0, Double(pkgFetched) / Double(pkgTotal))
             let install = min(1.0, Double(pkgUnpacked + pkgConfigured) / Double(2 * pkgTotal))
             setupProgress = min(0.98, 0.4 * download + 0.6 * install)
+        }
+    }
+
+    private func trackTor(_ text: String) {
+        guard let re = try? NSRegularExpression(pattern: #"Bootstrapped (\d+)%"#) else { return }
+        let ns = text as NSString
+        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            if let n = Int(ns.substring(with: m.range(at: 1))) {
+                torProgress = max(torProgress ?? 0, n)
+                if n == 100 { torWarning = nil }
+            }
+        }
+        if torProgress != 100 {
+            for line in text.split(whereSeparator: \.isNewline) where line.contains("[warn]") {
+                torWarning = String(line.split(separator: "]", maxSplits: 1).last ?? Substring(line))
+                    .trimmingCharacters(in: .whitespaces)
+            }
         }
     }
 

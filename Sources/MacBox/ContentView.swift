@@ -289,6 +289,8 @@ struct SandboxDetailView: View {
     @State private var confirmDelete = false
     @State private var restartAfterSetup = false
     @State private var errorText: String?
+    @State private var showingBridges = false
+    @State private var bridgesDraft = ""
 
     private var idle: Bool { runner.state == .stopped || runner.state == .error }
     private var firstRun: Bool { sandbox.baseImage != nil && sandbox.setupDone != true }
@@ -326,6 +328,7 @@ struct SandboxDetailView: View {
                 }
             }
         }
+        .sheet(isPresented: $showingBridges) { bridgesSheet }
         .alert("Erase this box and start fresh?", isPresented: $confirmReset) {
             Button("Erase", role: .destructive) { store.reset(sandbox) }
             Button("Cancel", role: .cancel) {}
@@ -357,6 +360,10 @@ struct SandboxDetailView: View {
                     Button((!sandbox.networkEnabled ? "✓ " : "") + "Off (most secure)") { setInternet(.off) }
                     Button((sandbox.networkEnabled && sandbox.torMode != true ? "✓ " : "") + "Normal") { setInternet(.normal) }
                     Button((sandbox.networkEnabled && sandbox.torMode == true ? "✓ " : "") + "Through Tor") { setInternet(.tor) }
+                }.disabled(!idle)
+                Button("Tor bridges…") {
+                    bridgesDraft = sandbox.torBridges ?? ""
+                    showingBridges = true
                 }.disabled(!idle)
                 Button("Share a different folder…") { chooseFolder() }.disabled(!idle)
                 if sandbox.hasSharedFolder {
@@ -410,6 +417,9 @@ struct SandboxDetailView: View {
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.orange.opacity(0.15))
             }
+            if runner.state == .running && sandbox.netMode == "tor" {
+                torBanner
+            }
             ZStack {
                 if let vm = runner.virtualMachine {
                     VMDisplay(virtualMachine: vm)
@@ -428,6 +438,64 @@ struct SandboxDetailView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black.opacity(0.06))
         }
+    }
+
+    @ViewBuilder
+    private var torBanner: some View {
+        let p = runner.torProgress
+        VStack(alignment: .leading, spacing: 6) {
+            if p == 100 {
+                Label("Connected through Tor", systemImage: "checkmark.shield.fill")
+                    .font(.callout.bold()).foregroundStyle(.green)
+            } else {
+                ProgressView(value: Double(p ?? 0), total: 100) {
+                    Text(p == nil ? "Starting Tor…" : "Connecting to Tor… \(p!)%").font(.callout.bold())
+                }
+                if let w = runner.torWarning {
+                    Text("Tor says: \(w)").font(.caption).foregroundStyle(.orange).lineLimit(2)
+                }
+                if let started = runner.startedAt {
+                    TimelineView(.periodic(from: .now, by: 15)) { ctx in
+                        if ctx.date.timeIntervalSince(started) > 120 {
+                            Text("Taking a while? Your internet provider may block Tor. Turn the box off, then use ⋯ → Tor bridges… to add bridges.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+        .background((p == 100 ? Color.green : Color.purple).opacity(0.10))
+    }
+
+    private var bridgesSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Tor bridges").font(.title2.bold())
+            Text("If Tor cannot connect, your network may block it. Bridges are hidden entry points that help.")
+                .foregroundStyle(.secondary)
+            Text("1. On your Mac, open bridges.torproject.org\n2. Choose \"obfs4\" and copy the bridge lines\n3. Paste them below (one per line) and click Save")
+                .font(.callout)
+            TextEditor(text: $bridgesDraft)
+                .font(.system(.caption, design: .monospaced))
+                .frame(height: 140)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
+            let kept = CloudInit.cleanBridges(bridgesDraft).split(separator: "\n").count
+            Text(kept == 0 ? "No valid bridge lines yet. Leave empty to connect to Tor directly." : "\(kept) valid bridge line(s).")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("Remove bridges") { bridgesDraft = "" }
+                Spacer()
+                Button("Cancel") { showingBridges = false }
+                Button("Save") {
+                    var s = sandbox
+                    let cleaned = CloudInit.cleanBridges(bridgesDraft)
+                    s.torBridges = cleaned.isEmpty ? nil : cleaned
+                    try? store.update(s)
+                    showingBridges = false
+                }.buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(20).frame(width: 520)
     }
 
     private var safetyTab: some View {

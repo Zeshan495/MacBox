@@ -24,6 +24,10 @@ Choose per box (and change any time from the ⋯ menu while the box is off):
 - **Normal**: direct internet. The box still cannot see your Mac's files.
 - **Through Tor**: Tor runs inside the box and a firewall forces every connection through it (TCP via Tor, DNS via Tor, everything else including IPv6 and UDP blocked). The `agent` user has no administrator rights in this mode, so apps cannot switch the firewall off. The firewall mode is read at every boot from a tiny read-only disk, and if that disk is missing the box fails closed (no network).
 
+MacBox shows Tor's connection progress ("Connecting to Tor… 45%"). If your network blocks Tor, turn the box off and use ⋯ → **Tor bridges…** to paste obfs4 bridges from bridges.torproject.org.
+
+The network policy itself ships inside the app and is handed to the box on every start (`image/policy/policy.sh`), so fixes do not need a new Linux disk.
+
 Tor hides your location from websites; it is not a full anonymity guarantee. A normal browser like Firefox ESR is easier to fingerprint than Tor Browser, and logging in to personal accounts identifies you. Your internet provider can see that you use Tor.
 
 ## How the Linux disk is built

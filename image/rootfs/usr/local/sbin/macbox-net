@@ -1,4 +1,8 @@
 #!/bin/sh
+# MacBox boot loader. Runs on every boot before networking.
+# Reads the read-only config disk the Mac attaches (label MACBOXCFG) and runs the network
+# policy it contains. The policy ships with the app, so it can be fixed without a new disk.
+# If anything is missing, the box fails CLOSED (no network).
 MODE=locked
 DEV=""
 i=0
@@ -7,69 +11,23 @@ while [ "$i" -lt 30 ]; do
   [ -n "$DEV" ] && break
   i=$((i+1)); sleep 1
 done
-if [ -n "$DEV" ]; then
-  mkdir -p /run/macboxcfg
-  if mount -o ro "$DEV" /run/macboxcfg 2>/dev/null; then
-    [ -f /run/macboxcfg/mode ] && MODE="$(tr -dc 'a-z' < /run/macboxcfg/mode)"
-    umount /run/macboxcfg 2>/dev/null || true
-  fi
+rm -rf /run/macbox
+mkdir -p /run/macbox /run/macboxcfg
+chmod 0700 /run/macbox
+if [ -n "$DEV" ] && mount -o ro "$DEV" /run/macboxcfg 2>/dev/null; then
+  cp -r /run/macboxcfg/. /run/macbox/ 2>/dev/null || true
+  umount /run/macboxcfg 2>/dev/null || true
+fi
+[ -f /run/macbox/mode ] && MODE="$(tr -dc 'a-z' < /run/macbox/mode)"
+
+if [ -f /run/macbox/policy.sh ]; then
+  exec /bin/sh /run/macbox/policy.sh "$MODE"
 fi
 
-reset() {
-  for t in iptables ip6tables; do
-    $t -P INPUT ACCEPT; $t -P OUTPUT ACCEPT; $t -P FORWARD ACCEPT
-    $t -F; $t -X
-  done
-  iptables -t nat -F
-  ip6tables -t nat -F 2>/dev/null || true
-}
-sudo_off() {
-  if [ -f /etc/sudoers.d/90-macbox-agent ]; then
-    mkdir -p /var/lib/macbox
-    mv /etc/sudoers.d/90-macbox-agent /var/lib/macbox/sudoers-agent
-  fi
-}
-sudo_on() {
-  if [ -f /var/lib/macbox/sudoers-agent ]; then
-    mv /var/lib/macbox/sudoers-agent /etc/sudoers.d/90-macbox-agent
-  fi
-}
-base_rules() {
-  iptables -A INPUT -i lo -j ACCEPT
-  iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  iptables -A INPUT -p udp --sport 67 --dport 68 -j ACCEPT
-  iptables -A OUTPUT -o lo -j ACCEPT
-  iptables -A OUTPUT -p udp --sport 68 --dport 67 -j ACCEPT
-  iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  ip6tables -A INPUT -i lo -j ACCEPT
-  ip6tables -A OUTPUT -o lo -j ACCEPT
-}
-
-case "$MODE" in
-  direct)
-    reset
-    sudo_on
-    systemctl stop tor@default 2>/dev/null || true
-    ;;
-  tor)
-    reset
-    TORUID="$(id -u debian-tor)"
-    iptables -t nat -A OUTPUT -m owner --uid-owner "$TORUID" -j RETURN
-    iptables -t nat -A OUTPUT -p udp --dport 53 -j REDIRECT --to-ports 5353
-    iptables -t nat -A OUTPUT -o lo -j RETURN
-    iptables -t nat -A OUTPUT -p tcp --syn -j REDIRECT --to-ports 9040
-    base_rules
-    iptables -A OUTPUT -m owner --uid-owner "$TORUID" -j ACCEPT
-    iptables -P INPUT DROP; iptables -P OUTPUT DROP; iptables -P FORWARD DROP
-    ip6tables -P INPUT DROP; ip6tables -P OUTPUT DROP; ip6tables -P FORWARD DROP
-    sudo_off
-    systemctl start --no-block tor@default
-    ;;
-  *)
-    reset
-    base_rules
-    iptables -P INPUT DROP; iptables -P OUTPUT DROP; iptables -P FORWARD DROP
-    ip6tables -P INPUT DROP; ip6tables -P OUTPUT DROP; ip6tables -P FORWARD DROP
-    ;;
-esac
+# No policy from the Mac: lock everything down.
+for t in iptables ip6tables; do
+  $t -F; $t -X
+  $t -A INPUT -i lo -j ACCEPT; $t -A OUTPUT -o lo -j ACCEPT
+  $t -P INPUT DROP; $t -P OUTPUT DROP; $t -P FORWARD DROP
+done
 exit 0
