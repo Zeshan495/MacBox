@@ -31,7 +31,7 @@ seed_iso() {   # $1 = scenario name
     echo "    content: |"
     sed 's/^/      /' "$HERE/image/test/guest-checks.sh"
     echo "runcmd:"
-    echo "  - [ sh, -c, \"sh /root/checks.sh 2>&1 | tee /dev/ttyS0 /dev/ttyAMA0 >/dev/null; sync; poweroff\" ]"
+    echo "  - [ sh, -c, \"sh /root/checks.sh >/dev/null 2>&1; sync; poweroff\" ]"
   } > "$d/user-data"
   genisoimage -quiet -V cidata -J -r -o "$WORK/seed-$1.iso" "$d"
 }
@@ -68,10 +68,25 @@ run() {        # $1 = scenario, $2 = mode
     -drive file="$WORK/cfg-$1.iso",if=virtio,format=raw,readonly=on \
     -nic user,model=virtio-net-pci \
     -serial file:"$log" || echo "(QEMU exited with $?)"
-  grep -a "MACBOX_TEST" "$log" || true
-  if ! grep -aq "MACBOX_TEST_DONE fail=0" "$log"; then
+  # The results file on the disk is the reliable record; the serial log is a fallback.
+  local res="$OUT/test-$ARCH-$1.results"
+  read_results "$1" > "$res" 2>/dev/null || true
+  [ -s "$res" ] || grep -a "MACBOX_TEST" "$log" > "$res" || true
+  cat "$res"
+  if ! grep -aq "MACBOX_TEST_DONE fail=0" "$res"; then
     echo "Scenario $1 FAILED (see $log)"; return 1
   fi
+}
+
+read_results() {   # $1 = scenario: read /root/macbox-test-<instance-id>.txt from the test disk
+  local mnt="$WORK/mnt" loop
+  mkdir -p "$mnt"
+  loop="$(losetup -fP --show "$WORK/disk.img")" || return 1
+  if mount -o ro "${loop}p1" "$mnt"; then
+    cat "$mnt/root/macbox-test-macbox-test-$1.txt"
+    umount "$mnt"
+  fi
+  losetup -d "$loop"
 }
 
 status=0

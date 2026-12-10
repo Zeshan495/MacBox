@@ -2,12 +2,23 @@
 # Runs INSIDE a freshly built MacBox disk during the GitHub release (via a test cloud-init seed).
 # Prints "MACBOX_TEST PASS/FAIL <what>" lines and a final "MACBOX_TEST_DONE fail=N".
 fail=0
-ok()  { echo "MACBOX_TEST PASS $*"; }
-bad() { echo "MACBOX_TEST FAIL $*"; fail=$((fail+1)); }
+# Results go to a file on the disk (read by the tester after shutdown) and to the serial port.
+# The port is reopened for every line: the login service can take over the port during boot,
+# which would silently swallow everything written to an already-open handle.
+ID="$(cat /var/lib/cloud/data/instance-id 2>/dev/null || echo unknown)"
+RESULTS="/root/macbox-test-$ID.txt"
+: > "$RESULTS"
+emit() {
+  echo "$*" >> "$RESULTS"
+  for t in /dev/ttyS0 /dev/ttyAMA0; do [ -c "$t" ] && echo "$*" > "$t" 2>/dev/null; done
+  return 0
+}
+ok()  { emit "MACBOX_TEST PASS $*"; }
+bad() { emit "MACBOX_TEST FAIL $*"; fail=$((fail+1)); }
 check() { desc="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$desc"; else bad "$desc"; fi; }
 
 MODE="$(cat /run/macbox/mode 2>/dev/null)"
-echo "MACBOX_TEST mode=$MODE arch=$(uname -m)"
+emit "MACBOX_TEST mode=$MODE arch=$(uname -m)"
 sleep 15   # let networking settle
 if [ "$MODE" = vpn ]; then   # give the VPN starter time to bring its client up (up to 2 minutes)
   i=0
@@ -68,4 +79,5 @@ case "$MODE" in
     check "locked: no admin rights" sh -c '! test -f /etc/sudoers.d/90-macbox-agent'
     ;;
 esac
-echo "MACBOX_TEST_DONE fail=$fail"
+emit "MACBOX_TEST_DONE fail=$fail"
+sync
