@@ -14,17 +14,20 @@ enum FolderPolicy {
         ".ssh", ".aws", ".gnupg", ".config/gcloud", ".kube", ".docker", ".npmrc", ".netrc"
     ]
 
-    /// Resolved (symlink-free) locations that can never be shared.
+    /// Locations that can never be shared (checked with and without macOS's "/private" prefix,
+    /// because /etc, /var and /tmp are really /private/etc, /private/var and /private/tmp).
+    /// Includes places holding programs the Mac runs, like /opt/homebrew, so a box can't swap them.
     static let blockedRoots: [String] = [
-        "/System", "/Library", "/usr", "/bin", "/sbin", "/Applications",
-        "/private/etc", "/private/var/db", "/private/var/root"
+        "/System", "/Library", "/usr", "/bin", "/sbin", "/Applications", "/etc", "/var", "/tmp",
+        "/private", "/opt", "/cores", "/dev", "/Volumes", "/nix",
     ]
 
     /// Validates `url` and returns the canonical (symlinks resolved) folder URL.
     /// Callers must share the RETURNED url, not the one they passed in, so a symlink swapped in
     /// after validation cannot redirect the share somewhere else.
     @discardableResult
-    static func validate(_ url: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> URL {
+    static func validate(_ url: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                         systemRoots: [String] = blockedRoots) throws -> URL {
         let canonical = url.resolvingSymlinksInPath().standardizedFileURL
         let path = canonical.path
         let homePath = home.resolvingSymlinksInPath().standardizedFileURL.path
@@ -40,8 +43,17 @@ enum FolderPolicy {
         if wholesale.contains(path) {
             throw Violation(message: "Refusing to share \(canonical.lastPathComponent) wholesale. Pick a project folder inside it.")
         }
-        if blockedRoots.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
-            throw Violation(message: "System locations cannot be shared.")
+        let unprivate = path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path
+        // /Volumes itself is blocked, but a folder on an external drive (/Volumes/Drive/Project) is fine.
+        let onExternalDrive = unprivate.hasPrefix("/Volumes/") && unprivate.split(separator: "/").count >= 3
+        for root in systemRoots where !(root == "/Volumes" && onExternalDrive) {
+            if [path, unprivate].contains(where: { $0 == root || $0.hasPrefix(root + "/") }) {
+                throw Violation(message: "System locations cannot be shared.")
+            }
+        }
+        // Apps in ~/Applications run on your Mac; a box must not be able to change them.
+        if path == homePath + "/Applications" || path.hasPrefix(homePath + "/Applications/") {
+            throw Violation(message: "Folders with Mac apps cannot be shared.")
         }
         // Anything inside the home Library or a dot-folder in home (e.g. ~/.ssh itself) is off limits.
         if path.hasPrefix(homePath + "/Library/") {

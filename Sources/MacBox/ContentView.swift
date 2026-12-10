@@ -46,6 +46,7 @@ struct ContentView: View {
             .onAppear { if selection == nil { selection = store.sandboxes.first?.id } }
             .task { await updater.check() }
             .onChange(of: ui.immersive) { on in withAnimation { columns = on ? .detailOnly : .all } }
+            .toolbar(ui.immersive ? .hidden : .visible, for: .windowToolbar)
         }
     }
 }
@@ -229,6 +230,7 @@ struct CreateSandboxView: View {
     @State private var power: Power = .standard
     @State private var clipboard = false
     @State private var startFullScreen = true
+    @State private var allowAdmin = false
     @State private var errorText: String?
 
     var body: some View {
@@ -254,6 +256,17 @@ struct CreateSandboxView: View {
                             }
                         }
                     }
+                }
+
+                section("Admin rights") {
+                    Toggle("Allow admin rights (sudo) inside the box", isOn: $allowAdmin)
+                        .disabled(internet != .normal)
+                    Text(internet != .normal
+                         ? "Only available with Normal internet. Boxes with no internet or a VPN never get admin rights."
+                         : allowAdmin
+                         ? "Needed to install more Linux software with sudo. Programs in the box could then change its settings, so a box that ever had admin rights can't fully guarantee the VPN kill switch."
+                         : "Off: programs in the box can't change system settings. (Most secure)")
+                        .font(.caption).foregroundStyle(allowAdmin ? .orange : .secondary)
                 }
 
                 section("2. Share a folder from your Mac?") {
@@ -368,8 +381,19 @@ struct CreateSandboxView: View {
             s.cpus = max(2, min(4, cores / 2)); s.memoryGB = ramGB >= 16 ? 6 : 4
         }
         do {
-            try store.create(s)
+            s.allowAdmin = allowAdmin && internet == .normal
+            // Save the VPN first, so a failure can't leave a half-made box behind.
             if internet == .vpn, let vpn = vpnProfile { try vpn.save(for: s.id) }
+            do {
+                try store.create(s)
+            } catch {
+                // Don't leave a VPN login behind in a box that was never created.
+                VPNProfile.remove(for: s.id)
+                if !FileManager.default.fileExists(atPath: Paths.config(for: s.id).path) {
+                    try? FileManager.default.removeItem(at: Paths.dir(for: s.id))
+                }
+                throw error
+            }
             onCreated(s)
             dismiss()
         } catch { errorText = error.localizedDescription }
@@ -387,13 +411,13 @@ struct SandboxDetailView: View {
     @State private var tab: DetailTab = .screen
     @State private var confirmReset = false
     @State private var confirmDelete = false
-    @State private var restartAfterSetup = false
     @State private var errorText: String?
     @State private var showingVPN = false
     @State private var vpnDraft: VPNProfile?
     @EnvironmentObject var ui: UIState
+    @State private var showFullScreenHint = false
 
-    private var idle: Bool { runner.state == .stopped || runner.state == .error }
+    private var idle: Bool { (runner.state == .stopped || runner.state == .error) && runner.virtualMachine == nil }
     private var firstRun: Bool { sandbox.baseImage != nil && sandbox.setupDone != true }
 
     var body: some View {
@@ -433,27 +457,37 @@ struct SandboxDetailView: View {
     /// Only the box's screen, filling the whole display. Move the pointer to the top edge to
     /// reveal the bar with Paste and Exit full screen, or press Ctrl+Cmd+F.
     private func immersiveScreen(_ vm: VZVirtualMachine) -> some View {
-        ZStack(alignment: .bottomLeading) {
+        // The box's screen starts below any Mac bar, so nothing at the top of the box is covered.
+        ZStack {
             VMDisplay(virtualMachine: vm)
-                .ignoresSafeArea()
-            if sandbox.netMode == "vpn", runner.vpnStatus != .connected {
-                vpnBanner.frame(maxWidth: 520).clipShape(RoundedRectangle(cornerRadius: 10)).padding(16)
+            VStack {
+                if showFullScreenHint {
+                    Text("Press Ctrl+Cmd+F to leave full screen · Cmd+V pastes from your Mac")
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.top, 24)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                }
+                Spacer()
+                if sandbox.netMode == "vpn", runner.vpnStatus != .connected {
+                    HStack {
+                        vpnBanner.frame(maxWidth: 520).clipShape(RoundedRectangle(cornerRadius: 10))
+                        Spacer()
+                    }.padding(16)
+                }
             }
         }
         .background(Color.black)
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    NotificationCenter.default.post(name: BoxScreenView.typeClipboardNotification, object: runner.virtualMachine)
-                } label: { Label("Paste", systemImage: "doc.on.clipboard") }
-                .help("Type your Mac's clipboard into the box (Cmd+V)")
-                Button { exitFullScreen() } label: {
-                    Label("Exit full screen", systemImage: "arrow.down.right.and.arrow.up.left")
-                }
-                .help("Exit full screen (Ctrl+Cmd+F)")
+        .navigationTitle(sandbox.name)
+        .onAppear {
+            showFullScreenHint = true
+            Task {
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                withAnimation { showFullScreenHint = false }
             }
         }
-        .navigationTitle(sandbox.name)
     }
 
     private var normalLayout: some View {
@@ -473,21 +507,6 @@ struct SandboxDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .onChange(of: runner.setupComplete) { done in
-            if done {
-                store.finishSetup(sandbox.id)
-                restartAfterSetup = true
-            }
-        }
-        .onChange(of: runner.state) { newState in
-            if newState == .stopped && restartAfterSetup {
-                restartAfterSetup = false
-                Task {
-                    try? await Task.sleep(nanoseconds: 1_500_000_000)
-                    if let s = store.sandboxes.first(where: { $0.id == sandbox.id }) { runner.start(s) }
-                }
-            }
         }
         .sheet(isPresented: $showingVPN) { vpnSheet }
         .alert("Erase this box and start fresh?", isPresented: $confirmReset) {
@@ -512,6 +531,9 @@ struct SandboxDetailView: View {
             if idle {
                 Button(firstRun ? "Set up and start" : "Turn on") { runner.start(sandbox) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
+            } else if runner.state == .starting {
+                ProgressView().controlSize(.small)
+                Text("Starting…").foregroundStyle(.secondary)
             } else {
                 Button {
                     NotificationCenter.default.post(name: BoxScreenView.typeClipboardNotification, object: runner.virtualMachine)
@@ -526,6 +548,7 @@ struct SandboxDetailView: View {
                 .disabled(runner.state != .running)
                 Button("Turn off") { runner.requestStop() }.disabled(runner.state != .running)
                 Button("Force off", role: .destructive) { runner.forceStop() }
+                    .disabled(runner.virtualMachine?.canStop != true)
             }
             Menu {
                 Menu("Internet") {
@@ -546,6 +569,11 @@ struct SandboxDetailView: View {
                     Button((sandbox.displayScale == 1 ? "✓ " : "") + "Normal") { setScale(1) }
                     Button((sandbox.displayScale == 2 ? "✓ " : "") + "Large") { setScale(2) }
                 }.disabled(!idle)
+                Button((sandbox.allowAdmin == true ? "✓ " : "") + "Allow admin rights (sudo, Normal internet only)") {
+                    var s = sandbox
+                    s.allowAdmin = !(s.allowAdmin ?? false)
+                    try? store.update(s)
+                }.disabled(!idle || sandbox.useVPN == true)
                 Button((sandbox.startFullScreen == true ? "✓ " : "") + "Open full screen when turned on") {
                     var s = sandbox
                     s.startFullScreen = !(s.startFullScreen ?? false)
@@ -651,6 +679,10 @@ struct SandboxDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("VPN settings").font(.title2.bold())
             VPNEditor(profile: $vpnDraft)
+            if sandbox.adminEverEnabled == true {
+                Text("Admin rights were switched on for this box before. Anything that ran with admin rights could have changed the box, so the kill switch can't be guaranteed here. For full protection, erase this box (⋯ → Erase and start fresh) with admin rights off, or use a new box.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             HStack {
                 if VPNProfile.load(for: sandbox.id) != nil {
                     Button("Remove VPN", role: .destructive) {
@@ -695,6 +727,15 @@ struct SandboxDetailView: View {
                     : "Normal. It can reach websites, but cannot see your Mac.",
                     good: !sandbox.networkEnabled || sandbox.useVPN == true)
                 row("key", "Your passwords and accounts", "Never shared.", good: true)
+                row("person.badge.key", "Admin rights inside the box",
+                    sandbox.allowAdmin == true
+                    ? "On (only in Normal internet mode). Programs in the box can change system settings."
+                    : "Off. Programs in the box can't change system settings.",
+                    good: sandbox.allowAdmin != true)
+                if sandbox.useVPN == true, sandbox.adminEverEnabled == true {
+                    Text("Admin rights were switched on for this box before, so a program could have changed it. For a guaranteed VPN kill switch, use ⋯ → Erase and start fresh with admin rights off.")
+                        .font(.caption).foregroundStyle(.orange)
+                }
                 row("doc.on.clipboard", "Copy and paste",
                     sandbox.clipboard == true ? "Shared both ways with your Mac. Turn off from the ⋯ menu when you don't need it." : "The box can't read your clipboard. Cmd+V still types your clipboard into the box, only when you press it.",
                     good: sandbox.clipboard != true)
@@ -803,6 +844,7 @@ struct VMDisplay: NSViewRepresentable {
         v.virtualMachine = virtualMachine
         v.capturesSystemKeys = true
         if #available(macOS 14.0, *) { v.automaticallyReconfiguresDisplay = true }
+        DispatchQueue.main.async { [weak v] in v?.window?.makeFirstResponder(v) }   // typing works without a click
         return v
     }
 

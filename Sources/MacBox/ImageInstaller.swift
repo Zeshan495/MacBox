@@ -51,12 +51,14 @@ final class ImageInstaller: NSObject, ObservableObject, URLSessionDownloadDelega
             try await Task.detached { try Self.gunzip(downloaded, to: partial) }.value
             try? fm.removeItem(at: Paths.baseImage)
             try fm.moveItem(at: partial, to: Paths.baseImage)
-            try? expected.lowercased().write(to: Paths.baseImageChecksum, atomically: true, encoding: .utf8)
             // Older disks from previous versions are no longer used.
             for old in (try? fm.contentsOfDirectory(at: Paths.images, includingPropertiesForKeys: nil)) ?? []
-            where old.lastPathComponent.hasPrefix("linux-base") && old.lastPathComponent != Paths.baseImage.lastPathComponent {
+            where old.lastPathComponent.hasPrefix("linux-base") && old.pathExtension == "img"
+                && old.lastPathComponent != Paths.baseImage.lastPathComponent {
                 try? fm.removeItem(at: old)
             }
+            // Remember which disk is installed (after the cleanup above, so it isn't removed).
+            try? expected.lowercased().write(to: Paths.baseImageChecksum, atomically: true, encoding: .utf8)
             phase = .done
         } catch {
             phase = .failed(error.localizedDescription)

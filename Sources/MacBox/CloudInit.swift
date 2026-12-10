@@ -43,8 +43,8 @@ enum CloudInit {
 
     /// Tiny disk telling the guest which network mode to enforce, plus the network policy and
     /// (in VPN mode) the prepared VPN files. Rebuilt on every start.
-    @MainActor
-    static func makeConfigDisk(for s: SandboxConfig) throws {
+    /// Runs in the background (it may look up VPN server names and runs hdiutil).
+    static func makeConfigDisk(for s: SandboxConfig, scale: Int) throws {
         let allowed: Set<String> = ["off", "direct", "vpn"]
         var mode = allowed.contains(s.netMode) ? s.netMode : "off"
         var files = ["policy.sh": PolicyScript.text]
@@ -58,7 +58,9 @@ enum CloudInit {
             mode = "off"
         }
         files["mode"] = mode
-        files["scale"] = "\(Display.guestScale(s))\n"
+        // Admin only in Normal internet mode, and never for a box meant to use a VPN (not even during setup).
+        if mode == "direct", s.allowAdmin == true, s.networkEnabled, s.useVPN != true { files["admin"] = "1\n" }
+        files["scale"] = "\(scale == 2 ? 2 : 1)\n"
         try buildISO(volume: "MACBOXCFG", files: files, output: Paths.config(forDisk: s.id))
     }
 
@@ -67,10 +69,14 @@ enum CloudInit {
         let fm = FileManager.default
         let src = output.deletingLastPathComponent().appendingPathComponent("iso-src-\(volume)", isDirectory: true)
         try? fm.removeItem(at: src)
-        try fm.createDirectory(at: src, withIntermediateDirectories: true)
+        // Private from the start: these files can hold VPN keys and logins.
+        try fm.createDirectory(at: src, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? fm.removeItem(at: src) }
         for (name, text) in files {
-            try text.write(to: src.appendingPathComponent(name), atomically: true, encoding: .utf8)
+            guard fm.createFile(atPath: src.appendingPathComponent(name).path, contents: Data(text.utf8),
+                                attributes: [.posixPermissions: 0o600]) else {
+                throw FolderPolicy.Violation(message: "Could not write \(name) for the setup disk.")
+            }
         }
         try? fm.removeItem(at: output)
         let process = Process()
@@ -82,10 +88,11 @@ enum CloudInit {
         process.standardOutput = pipe
         process.standardError = pipe
         try process.run()
+        let outData = pipe.fileHandleForReading.readDataToEndOfFile()   // read before waiting: no pipe deadlock
         process.waitUntilExit()
         guard process.terminationStatus == 0, fm.fileExists(atPath: output.path) else {
-            let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            throw FolderPolicy.Violation(message: "Could not create a setup disk (\(volume)): \(out)")
+            throw FolderPolicy.Violation(message: "Could not create a setup disk (\(volume)): \(String(decoding: outData, as: UTF8.self))")
         }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: output.path)
     }
 }

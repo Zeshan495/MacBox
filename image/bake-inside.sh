@@ -31,9 +31,10 @@ rm -rf /var/lib/apt/lists/*
 
 # Desktop user (auto-login, no password prompt).
 groupadd -rf autologin
-# systemd-journal: lets the user read system logs (e.g. Tor status) without admin rights.
-useradd -m -s /bin/bash -G sudo,autologin,systemd-journal agent
-echo 'agent:macbox' | chpasswd
+# Desktop user: auto-login, can read system logs, NOT in the sudo group and no password at all.
+# Admin rights come only from MacBox's sudo rule, which the network policy adds or removes at every boot.
+useradd -m -s /bin/bash -G autologin,systemd-journal agent
+passwd -l agent
 install -d -o agent -g agent /home/agent/Shared
 echo 'workspace /home/agent/Shared virtiofs defaults,nofail 0 0' >> /etc/fstab
 
@@ -41,6 +42,16 @@ chown root:root /etc/sudoers.d/90-macbox-agent
 chmod 0440 /etc/sudoers.d/90-macbox-agent
 chmod 0750 /etc/sudoers.d
 visudo -cf /etc/sudoers.d/90-macbox-agent
+# Admin rights are OFF on the disk itself; MacBox's policy puts the rule back only when the user allows it.
+install -d -m 0700 /var/lib/macbox
+mv /etc/sudoers.d/90-macbox-agent /var/lib/macbox/sudoers-agent
+
+# No password, but logging back in from the login screen (after a logout) still works:
+# members of "nopasswdlogin" may log in to the desktop without a password.
+groupadd -rf nopasswdlogin
+usermod -aG nopasswdlogin agent
+grep -q nopasswdlogin /etc/pam.d/lightdm || \
+  sed -i '1a auth sufficient pam_succeed_if.so user ingroup nopasswdlogin' /etc/pam.d/lightdm
 chmod 0755 /usr/local/sbin/macbox-net
 
 # Networking: systemd-networkd + resolved, instead of the cloud defaults.

@@ -74,8 +74,9 @@ final class BoxScreenView: VZVirtualMachineView {
         // The user is still holding Cmd: release it in the box first, so letters arrive plain.
         sendFlags([], keyCode: 55)
 
+        let toType = text
         typing = Task { @MainActor [weak self] in
-            for ch in text {
+            for ch in toType {
                 guard let self, !Task.isCancelled else { break }
                 guard let key = USKeyboard.key(for: ch) else { continue }   // skip characters a US keyboard can't type
                 if key.shift { self.sendFlags(.shift, keyCode: 56) }

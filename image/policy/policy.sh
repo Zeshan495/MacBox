@@ -16,7 +16,10 @@ reset() {
   iptables -t nat -F
   ip6tables -t nat -F 2>/dev/null || true
 }
+# No admin rights for the desktop user: no sudo rule, not in the sudo group, no usable password.
 sudo_off() {
+  gpasswd -d agent sudo >/dev/null 2>&1 || true
+  usermod -L agent >/dev/null 2>&1 || true
   if [ -f /etc/sudoers.d/90-macbox-agent ]; then
     mkdir -p /var/lib/macbox
     mv /etc/sudoers.d/90-macbox-agent /var/lib/macbox/sudoers-agent
@@ -97,7 +100,8 @@ apply_display
 case "$MODE" in
   direct)
     reset
-    sudo_on
+    # Admin rights only if the user switched them on for this box.
+    if [ "$(tr -dc '0-9' < /run/macbox/admin 2>/dev/null)" = 1 ]; then sudo_on; else sudo_off; fi
     say "mode=direct"
     ;;
 
@@ -105,12 +109,18 @@ case "$MODE" in
     reset
     chmod 600 /run/macbox/* 2>/dev/null || true
     base_rules
-    # Kill switch: the only things allowed out on the normal network are the VPN servers.
+    # Kill switch: the only thing allowed out on the normal network is the VPN program itself,
+    # talking to the VPN server (OpenVPN runs as root; WireGuard's packets carry its 0xca6c mark).
+    VTYPE="$(cat /run/macbox/vpn-type 2>/dev/null)"
     if [ -f /run/macbox/vpn-endpoints ]; then
       while read -r ip port proto; do
         [ -n "$ip" ] || continue
         case "$proto" in tcp*) p=tcp ;; *) p=udp ;; esac
-        iptables -A OUTPUT -d "$ip" -p "$p" --dport "$port" -j ACCEPT
+        if [ "$VTYPE" = wireguard ]; then
+          iptables -A OUTPUT -d "$ip" -p "$p" --dport "$port" -m mark --mark 0xca6c -j ACCEPT
+        else
+          iptables -A OUTPUT -d "$ip" -p "$p" --dport "$port" -m owner --uid-owner 0 -j ACCEPT
+        fi
       done < /run/macbox/vpn-endpoints
     fi
     iptables -A OUTPUT -o tun+ -j ACCEPT
@@ -184,6 +194,7 @@ case "$MODE" in
     reset
     base_rules
     lock_policies
+    sudo_off
     say "mode=locked"
     ;;
 esac

@@ -47,6 +47,26 @@ final class VPNTests: XCTestCase {
         XCTAssertEqual(out.endpoints.count, 2)
     }
 
+    func testFilterBypassTricksAreBlocked() throws {
+        let base = "client\nremote 203.0.113.5 1194\n"
+        // Quoted or escaped setting names: OpenVPN would read them as route-up, so they must be dropped.
+        for trick in ["\"route-up\" \"/bin/sh -c 'iptables -F'\"", "route\\-up /bin/evil", "'down' /bin/evil",
+                      "replay-persist /etc/cron.d/x", "engine dynamic", "providers legacy", "dns-updown /bin/evil"] {
+            let out = try VPN.prepare(VPNProfile(kind: .openvpn, name: "t", text: base + trick + "\n"), resolve: false)
+            let conf = out.files["vpn.ovpn"]!
+            XCTAssertFalse(conf.contains("evil") || conf.contains("iptables") || conf.contains("cron")
+                           || conf.contains("engine") || conf.contains("providers"), "kept: \(trick)")
+        }
+        // A block that OpenVPN would close early must be refused, not passed through.
+        let early = base + "<ca>\nAAAA\n</ca>x\nscript-security 2\nroute-up /bin/evil\n</ca>\n"
+        XCTAssertThrowsError(try VPN.prepare(VPNProfile(kind: .openvpn, name: "t", text: early), resolve: false))
+        // <connection> blocks would hide settings from the check.
+        let conn = base + "<connection>\nremote 198.51.100.1 443\n</connection>\n"
+        XCTAssertThrowsError(try VPN.prepare(VPNProfile(kind: .openvpn, name: "t", text: conn), resolve: false))
+        // Unclosed block.
+        XCTAssertThrowsError(try VPN.prepare(VPNProfile(kind: .openvpn, name: "t", text: base + "<ca>\nAAAA\n"), resolve: false))
+    }
+
     func testTapIsRejected() {
         let p = VPNProfile(kind: .openvpn, name: "t", text: "dev tap\nremote 198.51.100.1 1194\n")
         XCTAssertThrowsError(try VPN.prepare(p, resolve: false))
@@ -74,6 +94,12 @@ final class VPNTests: XCTestCase {
         XCTAssertTrue(conf.contains("Endpoint = 198.51.100.9:51820"))
         XCTAssertEqual(out.files["vpn-dns"], "10.2.0.1\n")
         XCTAssertEqual(out.endpoints, [VPN.Endpoint(ip: "198.51.100.9", port: 51820, proto: "udp")])
+    }
+
+    func testWireGuardSplitTunnelIsRejected() {
+        // The kill switch needs all traffic to go through the VPN.
+        let text = "[Interface]\nPrivateKey = abc\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = def\nEndpoint = 192.0.2.1:51820\nAllowedIPs = 10.0.0.0/8\n"
+        XCTAssertThrowsError(try VPN.prepare(VPNProfile(kind: .wireguard, name: "wg", text: text), resolve: false))
     }
 
     func testDetectsFileKind() throws {

@@ -21,9 +21,17 @@ struct VPNProfile: Codable, Equatable {
 
     func save(for id: UUID) throws {
         let url = Paths.vpn(for: id)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(self).write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        let fm = FileManager.default
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // Written to a private temp file first, then moved into place, so the login is never readable by others.
+        let tmp = url.deletingLastPathComponent().appendingPathComponent(".vpn-\(UUID().uuidString)")
+        guard fm.createFile(atPath: tmp.path, contents: try JSONEncoder().encode(self),
+                            attributes: [.posixPermissions: 0o600]) else {
+            throw VPN.Problem("Could not save the VPN settings.")
+        }
+        if fm.fileExists(atPath: url.path) { _ = try fm.replaceItemAt(url, withItemAt: tmp) }
+        else { try fm.moveItem(at: tmp, to: url) }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     static func remove(for id: UUID) { try? FileManager.default.removeItem(at: Paths.vpn(for: id)) }
@@ -79,15 +87,23 @@ enum VPN {
 
     // MARK: OpenVPN
 
-    /// Directives that run programs, write files or change how the box is set up.
-    static let openVPNBlocked: Set<String> = [
-        "up", "down", "script-security", "plugin", "route-up", "route-pre-down", "ipchange",
-        "client-connect", "client-disconnect", "learn-address", "tls-verify", "auth-user-pass-verify",
-        "management", "management-client", "management-query-passwords", "daemon", "log", "log-append",
-        "status", "cd", "chroot", "user", "group", "setenv", "setenv-safe", "writepid", "dev", "dev-type",
-        "dev-node", "auth-user-pass", "redirect-gateway", "block-ipv6", "pull-filter", "up-restart",
-        "iproute", "tmp-dir", "config", "echo", "syslog", "route-noexec", "ifconfig-noexec", "mlock",
-        "persist-tun", "route-nopull", "pull", "auth-nocache", "askpass",
+    /// Allowlist: only these OpenVPN settings are kept. Anything else (scripts, plugins, files,
+    /// management, routing tricks, ...) is dropped, so a VPN file can never run commands.
+    static let openVPNAllowed: Set<String> = [
+        "client", "nobind", "proto", "port", "resolv-retry", "connect-retry", "connect-retry-max",
+        "connect-timeout", "server-poll-timeout", "persist-key", "cipher", "data-ciphers",
+        "data-ciphers-fallback", "ncp-ciphers", "auth", "tls-client", "remote-cert-tls", "remote-cert-ku",
+        "remote-cert-eku", "verify-x509-name", "tls-version-min", "tls-version-max", "tls-cipher",
+        "tls-ciphersuites", "tls-cert-profile", "tls-groups", "key-direction", "comp-lzo", "compress",
+        "allow-compression", "reneg-sec", "reneg-bytes", "verb", "mute", "mute-replay-warnings",
+        "explicit-exit-notify", "sndbuf", "rcvbuf", "fast-io", "tun-mtu", "tun-mtu-extra", "link-mtu",
+        "mssfix", "fragment", "ping", "ping-restart", "ping-exit", "keepalive", "float", "remote-random",
+        "remote-random-hostname", "ns-cert-type", "hand-window", "tls-timeout", "auth-retry",
+        "dhcp-option", "route-delay", "push-peer-info", "replay-window",
+    ]
+    /// Inline blocks that only carry keys and certificates.
+    static let openVPNInlineBlocks: Set<String> = [
+        "ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2", "extra-certs", "pkcs12", "crl-verify", "dh",
     ]
 
     static func prepareOpenVPN(_ p: VPNProfile, resolve: Bool, requireLogin: Bool = true) throws -> Prepared {
@@ -96,43 +112,61 @@ enum VPN {
         var remotes: [(host: String, port: Int?, proto: String?)] = []
         var globalProto = "udp", globalPort = 1194
         var inBlock: String? = nil
+        let validKey = try NSRegularExpression(pattern: "^[a-z0-9-]+$")
+        let validHost = try NSRegularExpression(pattern: "^[A-Za-z0-9.-]+$")
+        func matches(_ re: NSRegularExpression, _ s: String) -> Bool {
+            re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+        }
 
         for raw in p.text.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if let block = inBlock {
+                // OpenVPN ends a block at ANY line starting with "</"; only the exact closing tag is accepted.
+                if line.hasPrefix("</") {
+                    guard line == "</\(block)>" else { throw Problem("The VPN file has a broken <\(block)> section.") }
+                    inBlock = nil
+                }
                 out.append(line)
-                if line.lowercased() == "</\(block)>" { inBlock = nil }
                 continue
             }
-            if line.hasPrefix("<"), line.hasSuffix(">"), !line.hasPrefix("</") {
-                inBlock = String(line.dropFirst().dropLast()).lowercased()
+            if line.hasPrefix("<") {
+                let tag = String(line.dropFirst().dropLast())
+                guard line.hasSuffix(">"), !line.hasPrefix("</"), openVPNInlineBlocks.contains(tag) else {
+                    throw Problem("The VPN file contains an unsupported section (\(line)).")
+                }
+                inBlock = tag
                 out.append(line)
                 continue
             }
             if line.isEmpty || line.hasPrefix("#") || line.hasPrefix(";") { continue }
             let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
-            var key = parts[0].lowercased()
+            var key = parts[0]
             while key.hasPrefix("-") { key.removeFirst() }
+            // Quotes or backslashes in a setting's name could hide a different setting from this check.
+            guard matches(validKey, key) else { continue }
+            let args = Array(parts.dropFirst())
 
             switch key {
             case "remote":
-                guard parts.count >= 2 else { continue }
-                remotes.append((parts[1], parts.count >= 3 ? Int(parts[2]) : nil, parts.count >= 4 ? parts[3] : nil))
+                guard let host = args.first else { continue }
+                guard matches(validHost, host) else { throw Problem("The VPN server address \"\(host)\" is not valid.") }
+                remotes.append((host, args.count >= 2 ? Int(args[1]) : nil, args.count >= 3 ? args[2] : nil))
                 continue
             case "proto":
-                if parts.count >= 2 { globalProto = parts[1] }
+                if let v = args.first { globalProto = v }
             case "port":
-                if parts.count >= 2, let n = Int(parts[1]) { globalPort = n }
+                if let v = args.first, let n = Int(v) { globalPort = n }
             case "dev":
-                if parts.count >= 2, parts[1].lowercased().hasPrefix("tap") {
+                if let v = args.first, v.lowercased().hasPrefix("tap") {
                     throw Problem("This VPN uses \"tap\" mode, which MacBox does not support. Ask your VPN service for a \"tun\" file.")
                 }
                 continue
             default:
-                if openVPNBlocked.contains(key) { continue }
+                guard openVPNAllowed.contains(key) else { continue }
             }
-            out.append(line)
+            out.append(([key] + args).joined(separator: " "))
         }
+        if let block = inBlock { throw Problem("The VPN file's <\(block)> section is not closed.") }
         guard !remotes.isEmpty else { throw Problem("The VPN file has no server address (\"remote\" line).") }
 
         // Look up server names on the Mac; write one "remote" line per address.
@@ -231,6 +265,9 @@ enum VPN {
         }
         guard hasKey, hasAddress, hasPeer, !endpoints.isEmpty else {
             throw Problem("The WireGuard file is missing its key, address or server.")
+        }
+        guard out.contains(where: { $0.hasPrefix("AllowedIPs") && $0.contains("0.0.0.0/0") }) else {
+            throw Problem("This WireGuard file only sends some traffic through the VPN. MacBox needs one that sends everything (AllowedIPs = 0.0.0.0/0); most VPN services offer this as the default.")
         }
         return Prepared(files: [
             "vpn-type": "wireguard",

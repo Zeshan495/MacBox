@@ -63,6 +63,12 @@ final class Updater: ObservableObject {
         state = .installing
         do {
             let fm = FileManager.default
+            // Only update a real, installed app that we're allowed to replace.
+            let target = Bundle.main.bundleURL
+            guard target.pathExtension == "app", !target.path.contains("/AppTranslocation/"),
+                  fm.isWritableFile(atPath: target.deletingLastPathComponent().path) else {
+                throw FolderPolicy.Violation(message: "Move MacBox into your Applications folder, open it from there, then update.")
+            }
             let base = "https://github.com/\(AppConfig.repo)/releases/latest/download"
             let (zipTmp, zipResp) = try await URLSession.shared.download(from: URL(string: "\(base)/MacBox.zip")!)
             try Self.checkHTTP(zipResp)
@@ -83,13 +89,21 @@ final class Updater: ObservableObject {
                 throw FolderPolicy.Violation(message: "The update did not contain MacBox.app.")
             }
 
-            // Swap the app after we quit, then reopen it.
-            let target = Bundle.main.bundleURL.path
+            // The new app must be intact, correctly signed, and really be MacBox.
+            try Self.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", newApp.path])
+            guard let newID = Bundle(url: newApp)?.bundleIdentifier, newID == Bundle.main.bundleIdentifier else {
+                throw FolderPolicy.Violation(message: "The update is not a MacBox app.")
+            }
+
+            // After we quit: move the old app aside, put the new one in place, and roll back if anything fails.
             let swap = Process()
             swap.executableURL = URL(fileURLWithPath: "/bin/sh")
             swap.arguments = ["-c",
-                "sleep 1; rm -rf \"$1\" && mv \"$2\" \"$1\" && xattr -dr com.apple.quarantine \"$1\" 2>/dev/null; open \"$1\"",
-                "sh", target, newApp.path]
+                "sleep 1; rm -rf \"$1.old\"; " +
+                "if mv \"$1\" \"$1.old\"; then " +
+                "if mv \"$2\" \"$1\"; then rm -rf \"$1.old\"; else mv \"$1.old\" \"$1\"; fi; fi; " +
+                "xattr -dr com.apple.quarantine \"$1\" 2>/dev/null; open \"$1\"",
+                "sh", target.path, newApp.path]
             try swap.run()
             NSApp.terminate(nil)
         } catch {

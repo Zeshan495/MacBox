@@ -14,6 +14,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Unit tests
+        run: swift test
+
       - name: Build universal app (Apple Silicon + Intel)
         run: MACBOX_VERSION="${GITHUB_REF_NAME#v}" bash scripts/build.sh
 
@@ -23,49 +26,78 @@ jobs:
           ditto -c -k --keepParent MacBox.app MacBox.zip
           shasum -a 256 MacBox.zip > MacBox.zip.sha256
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: MacBox
+          name: app
           path: build/MacBox.zip*
 
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" build/MacBox.zip build/MacBox.zip.sha256 --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" build/MacBox.zip build/MacBox.zip.sha256 --generate-notes
-          fi
-
   linux-images:
-    # Builds finished Linux disks (desktop + Firefox + Tor preinstalled) on native machines:
-    # arm64 for Apple Silicon Macs, amd64 for Intel Macs.
-    needs: app
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Builds the finished Linux disks on native machines (arm64 = Apple Silicon, amd64 = Intel),
+    # then boots each one and checks it from the inside before anything is published.
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: arm64
             runner: ubuntu-24.04-arm
+            qemu: qemu-system-arm qemu-efi-aarch64
           - arch: amd64
             runner: ubuntu-24.04
+            qemu: qemu-system-x86
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install tools
-        run: sudo apt-get update && sudo apt-get install -y qemu-utils cloud-guest-utils gdisk zerofree pigz
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-utils cloud-guest-utils gdisk zerofree pigz genisoimage ${{ matrix.qemu }}
 
       - name: Bake image
         run: sudo bash scripts/bake-image.sh ${{ matrix.arch }} "$PWD/out"
 
-      - name: Upload to release
-        uses: softprops/action-gh-release@v2
+      - name: Test image (boots it; checks desktop, firewall, VPN kill switch, scaling)
+        run: sudo bash scripts/test-disk.sh ${{ matrix.arch }} "$PWD/out"
+
+      - name: Keep test logs
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          files: |
+          name: test-logs-${{ matrix.arch }}
+          path: out/test-*.log
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
             out/linux-${{ matrix.arch }}.img.gz
             out/linux-${{ matrix.arch }}.img.gz.sha256
+
+  publish:
+    # Only runs when the app AND both disks built and passed their tests,
+    # so a release is always complete.
+    needs: [app, linux-images]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la dist
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi

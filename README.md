@@ -40,6 +40,7 @@ macOS app sandboxing doesn't help here, because a terminal tool runs as you. **M
 - **VPN with kill switch**: import an **OpenVPN** (`.ovpn`) or **WireGuard** (`.conf`) file. If the VPN drops, the box has no internet, so your real IP never leaks. Works with most VPN services' "manual setup" files and with company VPNs.
 - **Cmd+V just works**: pressing Cmd+V on the box screen types your Mac clipboard into any Linux app, including the Terminal. One-way: the box never reads your clipboard.
 - **Optional two-way copy and paste**, off by default, switchable per box.
+- **No admin rights by default**: programs in the box can't change its system settings. Switch on "Allow admin rights (sudo)" per box when you need to install software.
 - **Erase and start fresh** in one click; your Mac and shared folder are never touched.
 - **Activity log** of what each box was allowed to do (never file contents).
 - **Optional extra apps**: LibreOffice, VLC, Thunderbird, Chromium, compilers.
@@ -88,6 +89,9 @@ MacBox assumes whatever runs inside the box **may be malicious**, and enforces l
 - **Secrets**: no keys, passwords or credentials are ever passed into a box.
 - **Devices**: no USB passthrough, audio, bridged networking or extra shares. Clipboard only if you switch it on.
 - **VPN mode**: the firewall only allows traffic to your VPN server outside the tunnel; DNS goes through the VPN; server names are looked up on the Mac; the box user loses administrator rights so nothing inside can disable the kill switch. VPN files are cleaned of anything that runs scripts (`up`, `plugin`, `script-security`, WireGuard `PostUp`, ...). VPN files and logins stay on your Mac, readable only by your user.
+- **No admin rights by default**: the desktop user is not in the sudo group and has no password. Admin rights are an explicit per-box switch, only in Normal internet mode, and never in VPN mode. If a box ever had admin rights, MacBox warns that its VPN kill switch can't be guaranteed until you erase it.
+- **VPN files** are filtered with an allowlist (only known-safe OpenVPN settings and key/certificate blocks are kept); the kill switch lets only the VPN program itself reach the VPN server.
+- **Shared folders**: system and app locations (`/etc`, `/var`, `/opt`, `/Applications`, `~/Applications`, `~/Library`, ...) can never be shared.
 - **Recovery**: erase a box at any time; the copy-on-write disk is discarded.
 
 See [SECURITY.md](SECURITY.md) to report a vulnerability.
@@ -130,7 +134,7 @@ swift test                 # unit tests (folder policy, VPN file cleaning, updat
 open build/MacBox.app
 ```
 
-Releases: push a tag like `v0.8.0`. The workflow builds the universal app, stamps the version, bakes both Linux disks on native ARM and Intel runners, and publishes everything to GitHub Releases.
+Releases: push a tag like `v0.9.0`. The workflow runs the unit tests and builds the universal app, bakes both Linux disks on native ARM and Intel runners, **boots each disk four times (Normal with admin rights, OpenVPN, WireGuard, internet off) and runs 25+ checks inside it** (desktop and re-login, no SSH, admin rights only when allowed, internet and DNS, VPN kill switch for both VPN types, IPv6 block, locked mode, screen scaling) via [scripts/test-disk.sh](scripts/test-disk.sh), and only then publishes everything to GitHub Releases.
 
 ## License
 

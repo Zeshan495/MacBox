@@ -28,6 +28,11 @@ struct SandboxConfig: Codable, Identifiable, Hashable {
     var displayScale: Int? = nil
     /// Open the box full screen, like a real computer, when it is turned on.
     var startFullScreen: Bool? = nil
+    /// Admin rights (sudo) for the desktop user, only in Normal internet mode. Off by default.
+    var allowAdmin: Bool? = nil
+    /// True once admin rights were ever on for this disk. Anything with admin rights could have
+    /// changed the box, so the VPN kill switch is only guaranteed on a box where this never happened.
+    var adminEverEnabled: Bool? = nil
     var createdAt = Date()
 
     var hasSharedFolder: Bool { !projectPath.isEmpty }

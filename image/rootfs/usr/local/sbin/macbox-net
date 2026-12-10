@@ -24,7 +24,12 @@ if [ -f /run/macbox/policy.sh ]; then
   exec /bin/sh /run/macbox/policy.sh "$MODE"
 fi
 
-# No policy from the Mac: lock everything down.
+# No policy from the Mac: lock everything down, including admin rights.
+gpasswd -d agent sudo >/dev/null 2>&1 || true
+if [ -f /etc/sudoers.d/90-macbox-agent ]; then
+  mkdir -p /var/lib/macbox
+  mv /etc/sudoers.d/90-macbox-agent /var/lib/macbox/sudoers-agent
+fi
 for t in iptables ip6tables; do
   $t -F; $t -X
   $t -A INPUT -i lo -j ACCEPT; $t -A OUTPUT -o lo -j ACCEPT
