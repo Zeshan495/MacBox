@@ -376,14 +376,29 @@ struct SandboxDetailView: View {
 
     private var screenTab: some View {
         VStack(spacing: 0) {
-            if runner.state == .running && firstRun {
+            if runner.state == .running && firstRun && runner.setupFailed {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Setup could not finish. The box could not download its apps, usually because there is no internet connection.",
+                          systemImage: "exclamationmark.triangle.fill").font(.callout.bold()).foregroundStyle(.red)
+                    Text("Check your Mac's internet, then choose Force off, then the ⋯ menu, then \"Erase and start fresh\", and set up again.")
+                        .font(.caption)
+                }
+                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.red.opacity(0.12))
+            } else if runner.state == .running && firstRun {
                 VStack(alignment: .leading, spacing: 6) {
                     if let p = runner.setupProgress {
                         ProgressView(value: p) { Text("Installing your apps… \(Int(p * 100))%").font(.callout.bold()) }
                     } else {
                         ProgressView { Text("Downloading and preparing… (the percentage appears soon)").font(.callout.bold()) }
                     }
-                    Text("The scrolling text below is normal: it is your box installing software. This takes 5 to 15 minutes the first time and it restarts by itself when done. Please keep MacBox open.")
+                    if let started = runner.startedAt {
+                        TimelineView(.periodic(from: .now, by: 15)) { ctx in
+                            Text("Running for \(Int(ctx.date.timeIntervalSince(started) / 60)) min")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Text("This takes 5 to 15 minutes the first time (longer on slow internet). The box restarts by itself when done. Please keep MacBox open.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)

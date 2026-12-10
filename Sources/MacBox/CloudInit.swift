@@ -19,8 +19,9 @@ enum CloudInit {
         var lines: [String] = [
             "#cloud-config",
             "hostname: macbox",
-            "output:",
-            "  all: '| tee -a /var/log/cloud-init-output.log /dev/hvc0'",
+            "bootcmd:",
+            "  - [ sh, -c, \"modprobe virtio_console || true\" ]",
+            "  - [ sh, -c, \"(for i in $(seq 1 60); do [ -e /dev/hvc0 ] && break; sleep 1; done; tail -n +1 -F /var/log/cloud-init-output.log > /dev/hvc0 2>/dev/null) </dev/null >/dev/null 2>&1 &\" ]",
             "users:",
             "  - name: agent",
             "    gecos: MacBox user",
@@ -72,7 +73,7 @@ enum CloudInit {
             "  - [ sh, -c, \"modprobe virtiofs || true\" ]",
             "  - [ sh, -c, \"mount -a || true\" ]",
             "  - [ sh, -c, \"modprobe virtio_console || true\" ]",
-            "  - [ sh, -c, \"if dpkg -s xfce4 lightdm >/dev/null 2>&1; then echo MACBOX_SETUP_COMPLETE > /dev/hvc0; sleep 3; poweroff; fi\" ]",
+            "  - [ sh, -c, \"if dpkg -s xfce4 lightdm >/dev/null 2>&1; then echo MACBOX_SETUP_COMPLETE > /dev/hvc0; sleep 3; poweroff; else echo MACBOX_SETUP_FAILED > /dev/hvc0; fi\" ]",
         ]
         return lines.joined(separator: "\n") + "\n"
     }

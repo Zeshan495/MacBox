@@ -20,6 +20,9 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
     @Published var lastError: String?
     /// True once the guest reports that first-time setup (desktop + apps) finished.
     @Published var setupComplete = false
+    /// True if the guest reported that installing the apps failed (usually no internet).
+    @Published private(set) var setupFailed = false
+    @Published private(set) var startedAt: Date?
     /// 0...1 while apps are being installed; nil until the guest reports how many packages there are.
     @Published private(set) var setupProgress: Double?
     private var pkgTotal = 0
@@ -38,6 +41,8 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
         state = .starting
         consoleLog = ""
         setupComplete = false
+        setupFailed = false
+        startedAt = nil
         setupProgress = nil
         pkgTotal = 0; pkgUnpacked = 0; pkgConfigured = 0
         sandboxID = s.id
@@ -63,6 +68,7 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
                     guard let self else { return }
                     switch result {
                     case .success:
+                        self.startedAt = Date()
                         self.state = .running
                     case .failure(let error):
                         self.fail("Failed to start: \(error.localizedDescription)")
@@ -257,6 +263,7 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
         consoleLog.append(text)
         trackSetup(text)
         if !setupComplete, consoleLog.contains("MACBOX_SETUP_COMPLETE") { setupComplete = true }
+        if !setupFailed, text.contains("MACBOX_SETUP_FAILED") { setupFailed = true }
         if consoleLog.count > 200_000 { consoleLog = String(consoleLog.suffix(150_000)) }
     }
 
