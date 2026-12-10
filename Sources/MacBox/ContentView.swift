@@ -377,10 +377,17 @@ struct SandboxDetailView: View {
     private var screenTab: some View {
         VStack(spacing: 0) {
             if runner.state == .running && firstRun {
-                Label("Setting up your box and installing apps. This takes 5 to 15 minutes the first time. It will restart by itself when it is done. Please keep MacBox open.",
-                      systemImage: "hourglass")
-                    .font(.callout).padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.orange.opacity(0.15))
+                VStack(alignment: .leading, spacing: 6) {
+                    if let p = runner.setupProgress {
+                        ProgressView(value: p) { Text("Installing your apps… \(Int(p * 100))%").font(.callout.bold()) }
+                    } else {
+                        ProgressView { Text("Downloading and preparing… (the percentage appears soon)").font(.callout.bold()) }
+                    }
+                    Text("The scrolling text below is normal: it is your box installing software. This takes 5 to 15 minutes the first time and it restarts by itself when done. Please keep MacBox open.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.15))
             }
             ZStack {
                 if let vm = runner.virtualMachine {

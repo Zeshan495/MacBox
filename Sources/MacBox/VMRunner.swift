@@ -20,6 +20,11 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
     @Published var lastError: String?
     /// True once the guest reports that first-time setup (desktop + apps) finished.
     @Published var setupComplete = false
+    /// 0...1 while apps are being installed; nil until the guest reports how many packages there are.
+    @Published private(set) var setupProgress: Double?
+    private var pkgTotal = 0
+    private var pkgUnpacked = 0
+    private var pkgConfigured = 0
 
     private var sandboxID: UUID?
     private var serialOut: Pipe?
@@ -33,6 +38,8 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
         state = .starting
         consoleLog = ""
         setupComplete = false
+        setupProgress = nil
+        pkgTotal = 0; pkgUnpacked = 0; pkgConfigured = 0
         sandboxID = s.id
 
         do {
@@ -248,8 +255,24 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
 
     private func appendConsole(_ text: String) {
         consoleLog.append(text)
+        trackSetup(text)
         if !setupComplete, consoleLog.contains("MACBOX_SETUP_COMPLETE") { setupComplete = true }
         if consoleLog.count > 200_000 { consoleLog = String(consoleLog.suffix(150_000)) }
+    }
+
+    /// Estimates install progress from apt's own output: "N newly installed", then one
+    /// "Unpacking" and one "Setting up" line per package.
+    private func trackSetup(_ text: String) {
+        guard !setupComplete else { return }
+        if pkgTotal == 0, let r = text.range(of: #"\d+ newly installed"#, options: .regularExpression) {
+            let digits = text[r].prefix { $0.isNumber }
+            pkgTotal = Int(digits) ?? 0
+        }
+        pkgUnpacked += text.components(separatedBy: "Unpacking ").count - 1
+        pkgConfigured += text.components(separatedBy: "Setting up ").count - 1
+        if pkgTotal > 0 {
+            setupProgress = min(0.98, Double(pkgUnpacked + pkgConfigured) / Double(2 * pkgTotal))
+        }
     }
 
     private func log(_ kind: String, _ detail: String) {

@@ -19,6 +19,8 @@ enum CloudInit {
         var lines: [String] = [
             "#cloud-config",
             "hostname: macbox",
+            "output:",
+            "  all: '| tee -a /var/log/cloud-init-output.log /dev/hvc0'",
             "users:",
             "  - name: agent",
             "    gecos: MacBox user",
