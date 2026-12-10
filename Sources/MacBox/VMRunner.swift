@@ -206,7 +206,8 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
 
         // Display + input so any Linux installer / desktop works.
         let gpu = VZVirtioGraphicsDeviceConfiguration()
-        gpu.scanouts = [VZVirtioGraphicsScanoutConfiguration(widthInPixels: 1440, heightInPixels: 900)]
+        let size = Display.scanoutSize(s)
+        gpu.scanouts = [VZVirtioGraphicsScanoutConfiguration(widthInPixels: size.width, heightInPixels: size.height)]
         config.graphicsDevices = [gpu]
         config.keyboards = [VZUSBKeyboardConfiguration()]
         config.pointingDevices = [VZUSBScreenCoordinatePointingDeviceConfiguration()]

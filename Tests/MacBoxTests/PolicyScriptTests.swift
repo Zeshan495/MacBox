@@ -98,3 +98,20 @@ final class UpdaterTests: XCTestCase {
         XCTAssertFalse(Updater.isNewer("0.4.9", than: "0.5.0"))
     }
 }
+
+final class KeyboardTests: XCTestCase {
+    func testUSKeyboardMapping() {
+        XCTAssertEqual(USKeyboard.key(for: "a")?.code, 0)
+        XCTAssertEqual(USKeyboard.key(for: "a")?.shift, false)
+        XCTAssertEqual(USKeyboard.key(for: "A")?.code, 0)
+        XCTAssertEqual(USKeyboard.key(for: "A")?.shift, true)
+        XCTAssertEqual(USKeyboard.key(for: "|")?.code, 42)
+        XCTAssertEqual(USKeyboard.key(for: "|")?.shift, true)
+        XCTAssertEqual(USKeyboard.key(for: "\n")?.code, 36)
+        XCTAssertNil(USKeyboard.key(for: "é"))
+        // Every printable ASCII character can be typed.
+        for scalar in 32...126 {
+            XCTAssertNotNil(USKeyboard.key(for: Character(UnicodeScalar(scalar)!)), "missing \(scalar)")
+        }
+    }
+}

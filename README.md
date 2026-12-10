@@ -33,11 +33,13 @@ macOS app sandboxing doesn't help here, because a terminal tool runs as you. **M
 
 ## Features
 
+- **Full screen, like a real computer**: one click (or automatically when a box turns on); sharp 2x Retina scaling; exit with Ctrl+Cmd+F.
 - **One-click Linux desktop**: Debian 12 with XFCE, Firefox, a terminal, Git, Python and Node, ready in about a minute.
 - **Share one folder, or nothing**: MacBox refuses to share your home folder, Desktop, Documents, system folders or anything containing `.ssh` / `.aws` / `.gnupg` keys.
 - **Internet control per box**: **Off** (no network card at all), **Normal**, or **Through VPN**.
 - **VPN with kill switch**: import an **OpenVPN** (`.ovpn`) or **WireGuard** (`.conf`) file. If the VPN drops, the box has no internet, so your real IP never leaks. Works with most VPN services' "manual setup" files and with company VPNs.
-- **Optional copy and paste**, off by default, switchable per box.
+- **Cmd+V just works**: pressing Cmd+V on the box screen types your Mac clipboard into any Linux app, including the Terminal. One-way: the box never reads your clipboard.
+- **Optional two-way copy and paste**, off by default, switchable per box.
 - **Erase and start fresh** in one click; your Mac and shared folder are never touched.
 - **Activity log** of what each box was allowed to do (never file contents).
 - **Optional extra apps**: LibreOffice, VLC, Thunderbird, Chromium, compilers.

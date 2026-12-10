@@ -54,6 +54,46 @@ dns_via() {
   resolvectl flush-caches 2>/dev/null || true
 }
 
+# Desktop scaling (1 = normal, 2 = sharp/large on Retina). Written as the desktop user, never
+# as root, so nothing inside the box can trick this into changing system files.
+apply_display() {
+  S="$(tr -dc '0-9' < /run/macbox/scale 2>/dev/null)"
+  case "$S" in 1|2) ;; *) return 0 ;; esac
+  id agent >/dev/null 2>&1 || return 0
+  if [ "$S" = 2 ]; then theme=Default-xhdpi; cursor=48; else theme=Default; cursor=24; fi
+  runuser -u agent -- env S="$S" THEME="$theme" CURSOR="$cursor" /bin/sh -c '
+    d="$HOME/.config/xfce4/xfconf/xfce-perchannel-xml"
+    mkdir -p "$d" || exit 0
+    x="$d/xsettings.xml"
+    if [ -f "$x" ] && grep -q WindowScalingFactor "$x"; then
+      sed -i "s/\(name=\"WindowScalingFactor\" type=\"int\" value=\"\)[0-9]*/\1$S/" "$x"
+      sed -i "s/\(name=\"CursorThemeSize\" type=\"int\" value=\"\)[0-9]*/\1$CURSOR/" "$x"
+    else
+      printf "%s\n" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" \
+        "<channel name=\"xsettings\" version=\"1.0\">" \
+        "  <property name=\"Gdk\" type=\"empty\">" \
+        "    <property name=\"WindowScalingFactor\" type=\"int\" value=\"$S\"/>" \
+        "  </property>" \
+        "  <property name=\"Gtk\" type=\"empty\">" \
+        "    <property name=\"CursorThemeSize\" type=\"int\" value=\"$CURSOR\"/>" \
+        "  </property>" \
+        "</channel>" > "$x"
+    fi
+    w="$d/xfwm4.xml"
+    if [ -f "$w" ] && grep -q "name=\"theme\"" "$w"; then
+      sed -i "s/\(name=\"theme\" type=\"string\" value=\"\)[^\"]*/\1$THEME/" "$w"
+    elif [ ! -f "$w" ]; then
+      printf "%s\n" "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" \
+        "<channel name=\"xfwm4\" version=\"1.0\">" \
+        "  <property name=\"general\" type=\"empty\">" \
+        "    <property name=\"theme\" type=\"string\" value=\"$THEME\"/>" \
+        "  </property>" \
+        "</channel>" > "$w"
+    fi
+  ' 2>/dev/null || true
+}
+apply_display
+
 case "$MODE" in
   direct)
     reset

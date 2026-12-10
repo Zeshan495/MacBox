@@ -43,6 +43,7 @@ enum CloudInit {
 
     /// Tiny disk telling the guest which network mode to enforce, plus the network policy and
     /// (in VPN mode) the prepared VPN files. Rebuilt on every start.
+    @MainActor
     static func makeConfigDisk(for s: SandboxConfig) throws {
         let allowed: Set<String> = ["off", "direct", "vpn"]
         var mode = allowed.contains(s.netMode) ? s.netMode : "off"
@@ -57,6 +58,7 @@ enum CloudInit {
             mode = "off"
         }
         files["mode"] = mode
+        files["scale"] = "\(Display.guestScale(s))\n"
         try buildISO(volume: "MACBOXCFG", files: files, output: Paths.config(forDisk: s.id))
     }
 

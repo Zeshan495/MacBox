@@ -8,6 +8,8 @@ struct ContentView: View {
     @EnvironmentObject var store: SandboxStore
     @StateObject private var installer = ImageInstaller()
     @StateObject private var updater = Updater()
+    @EnvironmentObject var ui: UIState
+    @State private var columns: NavigationSplitViewVisibility = .all
     @State private var selection: UUID?
     @State private var showingCreate = false
 
@@ -15,7 +17,7 @@ struct ContentView: View {
         if !ImageInstaller.isInstalled && installer.phase != .done {
             GetReadyView(installer: installer)
         } else {
-            NavigationSplitView {
+            NavigationSplitView(columnVisibility: $columns) {
                 List(selection: $selection) {
                     ForEach(store.sandboxes) { s in
                         SidebarRow(sandbox: s, runner: store.runner(for: s.id)).tag(s.id)
@@ -43,6 +45,7 @@ struct ContentView: View {
             }
             .onAppear { if selection == nil { selection = store.sandboxes.first?.id } }
             .task { await updater.check() }
+            .onChange(of: ui.immersive) { on in withAnimation { columns = on ? .detailOnly : .all } }
         }
     }
 }
@@ -225,6 +228,7 @@ struct CreateSandboxView: View {
     @State private var vpnProfile: VPNProfile?
     @State private var power: Power = .standard
     @State private var clipboard = false
+    @State private var startFullScreen = true
     @State private var errorText: String?
 
     var body: some View {
@@ -285,7 +289,13 @@ struct CreateSandboxView: View {
                         .font(.caption).foregroundStyle(clipboard ? .orange : .secondary)
                 }
 
-                section("5. Speed") {
+                section("5. Screen") {
+                    Toggle("Open full screen when turned on, like a real computer", isOn: $startFullScreen)
+                    Text("Exit any time with Ctrl+Cmd+F, or move the pointer to the top of the screen.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                section("6. Speed") {
                     Picker("", selection: $power) {
                         ForEach(Power.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented).labelsHidden()
@@ -342,6 +352,7 @@ struct CreateSandboxView: View {
         s.networkEnabled = internet != .off
         s.useVPN = internet == .vpn
         s.clipboard = clipboard
+        s.startFullScreen = startFullScreen
         if internet == .vpn {
             guard let vpn = vpnProfile else { errorText = "Import your VPN file first (step 3)."; return }
             if vpn.needsLogin && vpn.username.isEmpty { errorText = "Enter your VPN username and password (step 3)."; return }
@@ -380,11 +391,72 @@ struct SandboxDetailView: View {
     @State private var errorText: String?
     @State private var showingVPN = false
     @State private var vpnDraft: VPNProfile?
+    @EnvironmentObject var ui: UIState
 
     private var idle: Bool { runner.state == .stopped || runner.state == .error }
     private var firstRun: Bool { sandbox.baseImage != nil && sandbox.setupDone != true }
 
     var body: some View {
+        Group {
+            if ui.immersive, let vm = runner.virtualMachine {
+                immersiveScreen(vm)
+            } else {
+                normalLayout
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: BoxScreenView.toggleFullScreenNotification)) { note in
+            guard (note.object as AnyObject?) === runner.virtualMachine else { return }
+            ui.immersive ? exitFullScreen() : enterFullScreen()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
+            if ui.immersive { ui.immersive = false }
+        }
+        .onChange(of: runner.state) { newState in
+            if newState == .running, sandbox.startFullScreen == true, !firstRun, !ui.immersive { enterFullScreen() }
+            if newState != .running, ui.immersive { exitFullScreen() }
+        }
+    }
+
+    // MARK: Full screen
+
+    private func enterFullScreen() {
+        guard runner.virtualMachine != nil else { return }
+        ui.immersive = true
+        Display.setWindowFullScreen(true)
+    }
+
+    private func exitFullScreen() {
+        ui.immersive = false
+        Display.setWindowFullScreen(false)
+    }
+
+    /// Only the box's screen, filling the whole display. Move the pointer to the top edge to
+    /// reveal the bar with Paste and Exit full screen, or press Ctrl+Cmd+F.
+    private func immersiveScreen(_ vm: VZVirtualMachine) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            VMDisplay(virtualMachine: vm)
+                .ignoresSafeArea()
+            if sandbox.netMode == "vpn", runner.vpnStatus != .connected {
+                vpnBanner.frame(maxWidth: 520).clipShape(RoundedRectangle(cornerRadius: 10)).padding(16)
+            }
+        }
+        .background(Color.black)
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    NotificationCenter.default.post(name: BoxScreenView.typeClipboardNotification, object: runner.virtualMachine)
+                } label: { Label("Paste", systemImage: "doc.on.clipboard") }
+                .help("Type your Mac's clipboard into the box (Cmd+V)")
+                Button { exitFullScreen() } label: {
+                    Label("Exit full screen", systemImage: "arrow.down.right.and.arrow.up.left")
+                }
+                .help("Exit full screen (Ctrl+Cmd+F)")
+            }
+        }
+        .navigationTitle(sandbox.name)
+    }
+
+    private var normalLayout: some View {
         VStack(spacing: 0) {
             header
             Divider()
@@ -441,6 +513,17 @@ struct SandboxDetailView: View {
                 Button(firstRun ? "Set up and start" : "Turn on") { runner.start(sandbox) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
             } else {
+                Button {
+                    NotificationCenter.default.post(name: BoxScreenView.typeClipboardNotification, object: runner.virtualMachine)
+                } label: { Label("Paste", systemImage: "doc.on.clipboard") }
+                .help("Types your Mac's clipboard into the box (same as Cmd+V on the box screen)")
+                .disabled(runner.state != .running)
+                Button { enterFullScreen() } label: {
+                    Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                .buttonStyle(.borderedProminent)
+                .help("Use the box full screen, like a real computer (exit with Ctrl+Cmd+F)")
+                .disabled(runner.state != .running)
                 Button("Turn off") { runner.requestStop() }.disabled(runner.state != .running)
                 Button("Force off", role: .destructive) { runner.forceStop() }
             }
@@ -458,6 +541,16 @@ struct SandboxDetailView: View {
                     try? store.update(s)
                 }.disabled(!idle)
                 Button("VPN settings…") { openVPNSettings() }.disabled(!idle)
+                Menu("Screen size") {
+                    Button((sandbox.displayScale == nil ? "✓ " : "") + "Automatic (sharp on Retina)") { setScale(nil) }
+                    Button((sandbox.displayScale == 1 ? "✓ " : "") + "Normal") { setScale(1) }
+                    Button((sandbox.displayScale == 2 ? "✓ " : "") + "Large") { setScale(2) }
+                }.disabled(!idle)
+                Button((sandbox.startFullScreen == true ? "✓ " : "") + "Open full screen when turned on") {
+                    var s = sandbox
+                    s.startFullScreen = !(s.startFullScreen ?? false)
+                    try? store.update(s)
+                }
                 Button("Share a different folder…") { chooseFolder() }.disabled(!idle)
                 if sandbox.hasSharedFolder {
                     Button("Stop sharing my folder") {
@@ -603,7 +696,7 @@ struct SandboxDetailView: View {
                     good: !sandbox.networkEnabled || sandbox.useVPN == true)
                 row("key", "Your passwords and accounts", "Never shared.", good: true)
                 row("doc.on.clipboard", "Copy and paste",
-                    sandbox.clipboard == true ? "Shared with your Mac. Turn off from the ⋯ menu when you don't need it." : "Not shared between your Mac and the box.",
+                    sandbox.clipboard == true ? "Shared both ways with your Mac. Turn off from the ⋯ menu when you don't need it." : "The box can't read your clipboard. Cmd+V still types your clipboard into the box, only when you press it.",
                     good: sandbox.clipboard != true)
                 row("cpu", "Power", "\(sandbox.cpus) cores, \(sandbox.memoryGB) GB memory, \(sandbox.diskGB) GB space", good: true)
             }
@@ -643,6 +736,12 @@ struct SandboxDetailView: View {
                 }.frame(height: 120)
             }.padding(10)
         }
+    }
+
+    private func setScale(_ v: Int?) {
+        var s = sandbox
+        s.displayScale = v
+        try? store.update(s)
     }
 
     private func setInternet(_ choice: CreateSandboxView.InternetChoice) {
@@ -699,15 +798,15 @@ struct AuditView: View {
 struct VMDisplay: NSViewRepresentable {
     let virtualMachine: VZVirtualMachine
 
-    func makeNSView(context: Context) -> VZVirtualMachineView {
-        let v = VZVirtualMachineView()
+    func makeNSView(context: Context) -> BoxScreenView {
+        let v = BoxScreenView()
         v.virtualMachine = virtualMachine
         v.capturesSystemKeys = true
         if #available(macOS 14.0, *) { v.automaticallyReconfiguresDisplay = true }
         return v
     }
 
-    func updateNSView(_ v: VZVirtualMachineView, context: Context) {
+    func updateNSView(_ v: BoxScreenView, context: Context) {
         if v.virtualMachine !== virtualMachine { v.virtualMachine = virtualMachine }
     }
 }

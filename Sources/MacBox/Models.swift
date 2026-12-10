@@ -24,6 +24,10 @@ struct SandboxConfig: Codable, Identifiable, Hashable {
     var useVPN: Bool? = nil
     /// Opt-in: share copy and paste between the Mac and this box (off by default).
     var clipboard: Bool? = nil
+    /// Text and window size inside the box: nil = automatic (sharp 2x on Retina), 1 = normal, 2 = large.
+    var displayScale: Int? = nil
+    /// Open the box full screen, like a real computer, when it is turned on.
+    var startFullScreen: Bool? = nil
     var createdAt = Date()
 
     var hasSharedFolder: Bool { !projectPath.isEmpty }
