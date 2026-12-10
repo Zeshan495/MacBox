@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build universal app (Apple Silicon + Intel)
-        run: bash scripts/build.sh
+        run: MACBOX_VERSION="${GITHUB_REF_NAME#v}" bash scripts/build.sh
 
       - name: Package
         run: |

@@ -30,6 +30,12 @@ The network policy itself ships inside the app and is handed to the box on every
 
 Tor hides your location from websites; it is not a full anonymity guarantee. A normal browser like Firefox ESR is easier to fingerprint than Tor Browser, and logging in to personal accounts identifies you. Your internet provider can see that you use Tor.
 
+## Updates and version
+The bottom of the sidebar shows the MacBox version and the Linux disk in use. MacBox checks GitHub on launch: **Update now** downloads the new app, verifies its checksum, replaces itself and reopens (turn your boxes off first). When a newer Linux disk is published, **Download new Linux disk** fetches it for new boxes; existing boxes are not changed.
+
+## Copy and paste
+Off by default. Switch it on per box (when creating it, or ⋯ → **Allow copy and paste** while the box is off). It uses Apple's built-in SPICE clipboard channel and the `spice-vdagent` helper in the disk. Only use it for boxes you trust: the box can read what you copy and can put text on your clipboard.
+
 ## How the Linux disk is built
 GitHub Actions builds the disk on native ARM and Intel Linux machines (`scripts/bake-image.sh`, `image/`): it takes the official Debian 12 cloud image, installs the XFCE desktop, Firefox, Tor and developer tools, removes the SSH server, adds the MacBox firewall service, then compresses it. Your Mac downloads the finished disk once; every box is an instant copy-on-write clone of it.
 

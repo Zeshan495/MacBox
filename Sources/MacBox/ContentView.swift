@@ -7,6 +7,7 @@ import Virtualization
 struct ContentView: View {
     @EnvironmentObject var store: SandboxStore
     @StateObject private var installer = ImageInstaller()
+    @StateObject private var updater = Updater()
     @State private var selection: UUID?
     @State private var showingCreate = false
 
@@ -21,6 +22,10 @@ struct ContentView: View {
                     }
                 }
                 .navigationTitle("My safe boxes")
+                .safeAreaInset(edge: .bottom) {
+                    UpdateFooter(updater: updater, installer: installer,
+                                 anyRunning: { store.sandboxes.contains { let st = store.runner(for: $0.id).state; return st != .stopped && st != .error } })
+                }
                 .toolbar {
                     ToolbarItem {
                         Button { showingCreate = true } label: { Label("New safe box", systemImage: "plus") }
@@ -37,7 +42,72 @@ struct ContentView: View {
                 CreateSandboxView { new in selection = new.id }
             }
             .onAppear { if selection == nil { selection = store.sandboxes.first?.id } }
+            .task { await updater.check() }
         }
+    }
+}
+
+// MARK: - Version and updates
+
+struct UpdateFooter: View {
+    @ObservedObject var updater: Updater
+    @ObservedObject var installer: ImageInstaller
+    /// Checked at click time, so a running box is never killed by an update.
+    let anyRunning: () -> Bool
+    @State private var updatingDisk = false
+    @State private var mustStopBoxes = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            switch updater.state {
+            case .available(let v):
+                Label("MacBox \(v) is available", systemImage: "arrow.down.circle.fill")
+                    .font(.callout.bold()).foregroundStyle(.tint)
+                Button("Update now") {
+                    if anyRunning() { mustStopBoxes = true } else { Task { await updater.installApp() } }
+                }.buttonStyle(.borderedProminent)
+                if mustStopBoxes { Text("Turn off your boxes first, then click Update now.").font(.caption).foregroundStyle(.orange) }
+            case .installing:
+                ProgressView("Updating… MacBox will reopen").font(.caption)
+            case .failed(let msg):
+                Text(msg).font(.caption).foregroundStyle(.orange).lineLimit(3)
+                Button("Try again") { Task { await updater.check() } }.font(.caption)
+            case .checking:
+                Text("Checking for updates…").font(.caption).foregroundStyle(.secondary)
+            case .upToDate, .idle:
+                Button("Check for updates") { Task { await updater.check() } }
+                    .buttonStyle(.link).font(.caption)
+            }
+
+            if updatingDisk {
+                switch installer.phase {
+                case .downloading(let f):
+                    ProgressView(value: f) { Text("New Linux disk… \(Int(f * 100))%").font(.caption) }
+                case .verifying, .unpacking:
+                    ProgressView("Preparing the new disk…").font(.caption)
+                case .failed(let m):
+                    Text(m).font(.caption).foregroundStyle(.orange)
+                default:
+                    EmptyView()
+                }
+            } else if updater.diskUpdateAvailable {
+                Text("A newer Linux disk is available. New boxes will use it; existing boxes are not changed.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Download new Linux disk") {
+                    updatingDisk = true
+                    Task {
+                        await installer.install(force: true)
+                        updatingDisk = false
+                        await updater.check()
+                    }
+                }.font(.caption)
+            }
+
+            Text("MacBox \(Updater.currentVersion)" + (Updater.diskVersion.map { " · Linux disk \($0)" } ?? ""))
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12).padding(.bottom, 10)
     }
 }
 
@@ -153,6 +223,7 @@ struct CreateSandboxView: View {
     enum InternetChoice: String, CaseIterable { case off = "Off", normal = "Normal", tor = "Through Tor" }
     @State private var internet: InternetChoice = .normal
     @State private var power: Power = .standard
+    @State private var clipboard = false
     @State private var errorText: String?
 
     var body: some View {
@@ -202,7 +273,15 @@ struct CreateSandboxView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
-                section("4. Speed") {
+                section("4. Copy and paste") {
+                    Toggle("Allow copy and paste between my Mac and the box", isOn: $clipboard)
+                    Text(clipboard
+                         ? "Anything you copy on your Mac can be pasted in the box, and the box can put text on your Mac's clipboard. Only use this for boxes you trust."
+                         : "Off: nothing on your Mac's clipboard (like passwords) can reach the box. (Most secure)")
+                        .font(.caption).foregroundStyle(clipboard ? .orange : .secondary)
+                }
+
+                section("5. Speed") {
                     Picker("", selection: $power) {
                         ForEach(Power.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented).labelsHidden()
@@ -258,6 +337,7 @@ struct CreateSandboxView: View {
         s.projectReadOnly = readOnly
         s.networkEnabled = internet != .off
         s.torMode = internet == .tor
+        s.clipboard = clipboard
         s.baseImage = Paths.baseImage.path
         s.apps = AppCatalog.all.map(\.id).filter { chosenApps.contains($0) }
         // No extras: the disk is already finished, so the box is ready on its very first start.
@@ -360,6 +440,11 @@ struct SandboxDetailView: View {
                     Button((!sandbox.networkEnabled ? "✓ " : "") + "Off (most secure)") { setInternet(.off) }
                     Button((sandbox.networkEnabled && sandbox.torMode != true ? "✓ " : "") + "Normal") { setInternet(.normal) }
                     Button((sandbox.networkEnabled && sandbox.torMode == true ? "✓ " : "") + "Through Tor") { setInternet(.tor) }
+                }.disabled(!idle)
+                Button((sandbox.clipboard == true ? "✓ " : "") + "Allow copy and paste") {
+                    var s = sandbox
+                    s.clipboard = !(s.clipboard ?? false)
+                    try? store.update(s)
                 }.disabled(!idle)
                 Button("Tor bridges…") {
                     bridgesDraft = sandbox.torBridges ?? ""
@@ -512,7 +597,9 @@ struct SandboxDetailView: View {
                     : "Normal. It can reach websites, but cannot see your Mac.",
                     good: !sandbox.networkEnabled || sandbox.torMode == true)
                 row("key", "Your passwords and accounts", "Never shared.", good: true)
-                row("doc.on.clipboard", "Copy and paste", "Not shared between your Mac and the box.", good: true)
+                row("doc.on.clipboard", "Copy and paste",
+                    sandbox.clipboard == true ? "Shared with your Mac. Turn off from the ⋯ menu when you don't need it." : "Not shared between your Mac and the box.",
+                    good: sandbox.clipboard != true)
                 row("cpu", "Power", "\(sandbox.cpus) cores, \(sandbox.memoryGB) GB memory, \(sandbox.diskGB) GB space", good: true)
             }
             if sandbox.hasSharedFolder {

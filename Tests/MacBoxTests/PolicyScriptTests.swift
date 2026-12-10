@@ -22,3 +22,14 @@ final class PolicyScriptTests: XCTestCase {
         XCTAssertTrue(out.allSatisfy { $0.hasPrefix("obfs4 ") })
     }
 }
+
+@MainActor
+final class UpdaterTests: XCTestCase {
+    func testVersionCompare() {
+        XCTAssertTrue(Updater.isNewer("0.6.0", than: "0.5.0"))
+        XCTAssertTrue(Updater.isNewer("0.10.0", than: "0.9.9"))
+        XCTAssertTrue(Updater.isNewer("1.0", than: "0.99.1"))
+        XCTAssertFalse(Updater.isNewer("0.5.0", than: "0.5.0"))
+        XCTAssertFalse(Updater.isNewer("0.4.9", than: "0.5.0"))
+    }
+}

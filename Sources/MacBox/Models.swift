@@ -23,6 +23,8 @@ struct SandboxConfig: Codable, Identifiable, Hashable {
     var torMode: Bool? = nil
     /// Optional Tor bridge lines (from bridges.torproject.org) for networks that block Tor.
     var torBridges: String? = nil
+    /// Opt-in: share copy and paste between the Mac and this box (off by default).
+    var clipboard: Bool? = nil
     var createdAt = Date()
 
     var hasSharedFolder: Bool { !projectPath.isEmpty }
@@ -88,6 +90,9 @@ enum Paths {
     static var images: URL { root.appendingPathComponent("images", isDirectory: true) }
 
     static var baseImage: URL { images.appendingPathComponent("linux-base-v\(AppConfig.imageVersion).img") }
+
+    /// Checksum of the installed Linux disk, used to detect disk updates.
+    static var baseImageChecksum: URL { images.appendingPathComponent("linux-base.sha256") }
 
     static func dir(for id: UUID) -> URL {
         sandboxes.appendingPathComponent(id.uuidString, isDirectory: true)

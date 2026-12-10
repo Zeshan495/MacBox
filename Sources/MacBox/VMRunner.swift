@@ -67,7 +67,7 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
 
             AuditLogger.log(s.id, "vm.start",
                 "cpus=\(s.cpus) mem=\(s.memoryGB)GB folder=\(shareURL?.path ?? "none") " +
-                "access=\(s.projectReadOnly ? "read-only" : "read-write") network=\(Self.needsNetwork(s) ? "NAT" : "none") mode=\(s.netMode)")
+                "access=\(s.projectReadOnly ? "read-only" : "read-write") network=\(Self.needsNetwork(s) ? "NAT" : "none") mode=\(s.netMode) clipboard=\(s.clipboard == true ? "on" : "off")")
 
             vm.start { [weak self] result in
                 Task { @MainActor in
@@ -228,6 +228,18 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
         }
 
         config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
+
+        // Copy and paste: only if the user switched it on for this box.
+        if s.clipboard == true {
+            let console = VZVirtioConsoleDeviceConfiguration()
+            let port = VZVirtioConsolePortConfiguration()
+            port.name = VZSpiceAgentPortAttachment.spiceAgentPortName
+            let spice = VZSpiceAgentPortAttachment()
+            spice.sharesClipboard = true
+            port.attachment = spice
+            console.ports[0] = port
+            config.consoleDevices = [console]
+        }
         // Deliberately NOT added: clipboard/SPICE agent, audio, USB passthrough, bridged networking,
         // vsock listeners, or any additional directory shares.
         return config

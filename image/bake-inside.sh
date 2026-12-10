@@ -9,6 +9,8 @@ PACKAGES=(
   lightdm lightdm-gtk-greeter dbus-x11 dbus-user-session libpam-systemd fonts-dejavu
   # apps
   firefox-esr
+  # copy and paste with the Mac (only active when the user allows it for a box)
+  spice-vdagent
   # network + privacy
   ca-certificates tor obfs4proxy iptables systemd-resolved
   # tools for AI coding agents

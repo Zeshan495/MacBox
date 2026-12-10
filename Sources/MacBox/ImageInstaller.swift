@@ -20,8 +20,10 @@ final class ImageInstaller: NSObject, ObservableObject, URLSessionDownloadDelega
 
     static var isInstalled: Bool { FileManager.default.fileExists(atPath: Paths.baseImage.path) }
 
-    func install() async {
-        guard !Self.isInstalled else { phase = .done; return }
+    /// Downloads the disk. With `force`, replaces an installed disk with the newest one
+    /// (existing boxes keep their own copy; new boxes use the new disk).
+    func install(force: Bool = false) async {
+        guard force || !Self.isInstalled else { phase = .done; return }
         do {
             let fm = FileManager.default
             try fm.createDirectory(at: Paths.images, withIntermediateDirectories: true)
@@ -49,6 +51,7 @@ final class ImageInstaller: NSObject, ObservableObject, URLSessionDownloadDelega
             try await Task.detached { try Self.gunzip(downloaded, to: partial) }.value
             try? fm.removeItem(at: Paths.baseImage)
             try fm.moveItem(at: partial, to: Paths.baseImage)
+            try? expected.lowercased().write(to: Paths.baseImageChecksum, atomically: true, encoding: .utf8)
             // Older disks from previous versions are no longer used.
             for old in (try? fm.contentsOfDirectory(at: Paths.images, includingPropertiesForKeys: nil)) ?? []
             where old.lastPathComponent.hasPrefix("linux-base") && old.lastPathComponent != Paths.baseImage.lastPathComponent {
