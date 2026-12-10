@@ -27,10 +27,12 @@ final class SandboxStore: ObservableObject {
 
     func create(_ input: SandboxConfig) throws {
         var s = input
-        s.projectPath = try FolderPolicy.validate(URL(fileURLWithPath: input.projectPath)).path
+        if input.hasSharedFolder {
+            s.projectPath = try FolderPolicy.validate(URL(fileURLWithPath: input.projectPath)).path
+        }
         try save(s)
         AuditLogger.log(s.id, "sandbox.created",
-            "folder=\(s.projectPath) access=\(s.projectReadOnly ? "read-only" : "read-write") network=\(s.networkEnabled)")
+            "folder=\(s.hasSharedFolder ? s.projectPath : "none") access=\(s.projectReadOnly ? "read-only" : "read-write") network=\(s.networkEnabled)")
         sandboxes.append(s)
     }
 
@@ -48,6 +50,11 @@ final class SandboxStore: ObservableObject {
         guard runner(for: s.id).state == .stopped else { return }
         try? FileManager.default.removeItem(at: Paths.disk(for: s.id))
         try? FileManager.default.removeItem(at: Paths.efiVars(for: s.id))
+        try? FileManager.default.removeItem(at: Paths.seed(for: s.id))
+        if let i = sandboxes.firstIndex(where: { $0.id == s.id }) {
+            sandboxes[i].setupDone = nil   // first-time setup runs again on the fresh disk
+            try? save(sandboxes[i])
+        }
         AuditLogger.log(s.id, "sandbox.reset", "guest disk and EFI vars deleted")
     }
 
@@ -56,6 +63,14 @@ final class SandboxStore: ObservableObject {
         try? FileManager.default.removeItem(at: Paths.dir(for: s.id))
         runners[s.id] = nil
         sandboxes.removeAll { $0.id == s.id }
+    }
+
+    /// Called when the guest reports that first-time setup finished.
+    func finishSetup(_ id: UUID) {
+        guard let i = sandboxes.firstIndex(where: { $0.id == id }), sandboxes[i].setupDone != true else { return }
+        sandboxes[i].setupDone = true
+        try? save(sandboxes[i])
+        AuditLogger.log(id, "setup.complete", "apps installed; internet follows the sandbox setting from now on")
     }
 
     private func save(_ s: SandboxConfig) throws {

@@ -6,10 +6,30 @@ A small macOS app that runs a Linux VM (Apple Virtualization.framework) with acc
 - macOS 13 or newer
 - Xcode command line tools: `xcode-select --install`
 
+## Quick start (one command)
+```bash
+curl -fsSL https://raw.githubusercontent.com/Zeshan495/MacBox/main/install.sh | MACBOX_REPO=Zeshan495/MacBox bash
+```
+Installs MacBox and opens it. Then, with no Terminal needed:
+1. **Get started** downloads the ready-made Linux disk (about 500 MB, once).
+2. **Create a safe box**: tick the apps you want (browser, office, email, video, developer tools), choose whether to share a folder (default: nothing) and whether the internet is allowed, then **Create**.
+3. **Set up and start**: the first start installs a full desktop and your apps (5 to 15 minutes), then restarts by itself into the desktop.
+4. Later: **Turn on / Turn off**. Use the ⋯ menu to cut off the internet, change the shared folder, or erase the box and start fresh.
+
+The most secure setup is: no shared folder and internet off after setup. Nothing in the box can see your Mac's files, passwords or accounts.
+
+## Internet modes
+Choose per box (and change any time from the ⋯ menu while the box is off):
+- **Off**: the box has no network card at all.
+- **Normal**: direct internet. The box still cannot see your Mac's files.
+- **Through Tor**: Tor runs inside the box and a firewall forces every connection through it (TCP via Tor, DNS via Tor, everything else including IPv6 and UDP blocked). The `agent` user has no administrator rights in this mode, so apps cannot switch the firewall off. The firewall mode is read at every boot from a tiny read-only disk, and if that disk is missing the box fails closed (no network).
+
+Tor hides your location from websites; it is not a full anonymity guarantee. A normal browser like Firefox ESR is easier to fingerprint than Tor Browser, and logging in to personal accounts identifies you. Your internet provider can see that you use Tor.
+
 ## Install from GitHub
 Once a release is published (see "Publishing" below):
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Zeshan495/MacBox/main/install.sh | MACBOX_REPO=Zeshan495/MacBox bash
+curl -fsSL https://raw.githubusercontent.com/OWNER/MacBox/main/install.sh | MACBOX_REPO=OWNER/MacBox bash
 ```
 This downloads the latest universal build (Apple Silicon + Intel), verifies its checksum, installs it to `/Applications`, and clears the quarantine flag (the app is ad-hoc signed, not notarized). Or download `MacBox.zip` from the Releases page and drag the app to Applications; the first launch then needs right-click > Open.
 
@@ -27,7 +47,7 @@ cd MacBox
 open build/MacBox.app
 ```
 
-## First sandbox
+## Manual install with an ISO (advanced)
 1. **New sandbox** → pick a project folder, leave internet off, choose the downloaded Alpine ISO from `~/Library/Application Support/MacBox/images/`.
 2. **Start**. The Display tab shows the VM. Log in as `root` (no password) on the Alpine live ISO.
 3. Install to the VM disk: run `setup-alpine`, answer the prompts, choose `sys` mode on `vda`, then power off.

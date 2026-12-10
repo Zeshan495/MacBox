@@ -25,4 +25,7 @@ mv "$TMP/MacBox.app" /Applications/MacBox.app
 xattr -dr com.apple.quarantine /Applications/MacBox.app || true
 
 echo "Installed to /Applications/MacBox.app"
-echo "Open it with:  open /Applications/MacBox.app"
+
+echo
+echo "Done. Opening MacBox. It will download its Linux disk the first time (about 500 MB)."
+open /Applications/MacBox.app

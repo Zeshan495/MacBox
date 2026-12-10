@@ -18,6 +18,8 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
     @Published private(set) var virtualMachine: VZVirtualMachine?
     @Published private(set) var consoleLog: String = ""
     @Published var lastError: String?
+    /// True once the guest reports that first-time setup (desktop + apps) finished.
+    @Published var setupComplete = false
 
     private var sandboxID: UUID?
     private var serialOut: Pipe?
@@ -30,10 +32,14 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
         lastError = nil
         state = .starting
         consoleLog = ""
+        setupComplete = false
         sandboxID = s.id
 
         do {
-            let shareURL = try FolderPolicy.validate(URL(fileURLWithPath: s.projectPath))
+            var shareURL: URL? = nil
+            if s.hasSharedFolder {
+                shareURL = try FolderPolicy.validate(URL(fileURLWithPath: s.projectPath))
+            }
             let config = try buildConfiguration(s, shareURL: shareURL)
             try config.validate()
 
@@ -42,8 +48,8 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
             virtualMachine = vm
 
             AuditLogger.log(s.id, "vm.start",
-                "cpus=\(s.cpus) mem=\(s.memoryGB)GB folder=\(shareURL.path) " +
-                "access=\(s.projectReadOnly ? "read-only" : "read-write") network=\(s.networkEnabled ? "NAT" : "none")")
+                "cpus=\(s.cpus) mem=\(s.memoryGB)GB folder=\(shareURL?.path ?? "none") " +
+                "access=\(s.projectReadOnly ? "read-only" : "read-write") network=\(Self.needsNetwork(s) ? "NAT" : "none") mode=\(s.netMode)")
 
             vm.start { [weak self] result in
                 Task { @MainActor in
@@ -85,7 +91,12 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
 
     // MARK: Configuration
 
-    private func buildConfiguration(_ s: SandboxConfig, shareURL: URL) throws -> VZVirtualMachineConfiguration {
+    /// Network is on if the user allowed it, or during first-time setup (packages must be downloaded).
+    static func needsNetwork(_ s: SandboxConfig) -> Bool {
+        s.networkEnabled || (s.baseImage != nil && s.setupDone != true)
+    }
+
+    private func buildConfiguration(_ s: SandboxConfig, shareURL: URL?) throws -> VZVirtualMachineConfiguration {
         let fm = FileManager.default
         try fm.createDirectory(at: Paths.dir(for: s.id), withIntermediateDirectories: true)
 
@@ -111,16 +122,43 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
 
         // Disk (sparse raw image, private to this sandbox).
         let diskURL = Paths.disk(for: s.id)
+        let diskBytes = UInt64(s.diskGB) * 1024 * 1024 * 1024
         if !fm.fileExists(atPath: diskURL.path) {
-            fm.createFile(atPath: diskURL.path, contents: nil)
-            let handle = try FileHandle(forWritingTo: diskURL)
-            try handle.truncate(atOffset: UInt64(s.diskGB) * 1024 * 1024 * 1024)
-            try handle.close()
+            do {
+                if let base = s.baseImage {
+                    guard fm.fileExists(atPath: base) else {
+                        throw FolderPolicy.Violation(message: "Prepared Linux image not found. Re-run the install command to download it.")
+                    }
+                    // On APFS this is an instant copy-on-write clone.
+                    try fm.copyItem(at: URL(fileURLWithPath: base), to: diskURL)
+                } else {
+                    fm.createFile(atPath: diskURL.path, contents: nil)
+                }
+                let handle = try FileHandle(forWritingTo: diskURL)
+                let current = try handle.seekToEnd()
+                if diskBytes > current { try handle.truncate(atOffset: diskBytes) }
+                try handle.close()
+            } catch {
+                try? fm.removeItem(at: diskURL)
+                throw error
+            }
         }
         var storage: [VZStorageDeviceConfiguration] = [
             VZVirtioBlockDeviceConfiguration(
                 attachment: try VZDiskImageStorageDeviceAttachment(url: diskURL, readOnly: false))
         ]
+        if s.baseImage != nil && s.setupDone != true {
+            let seed = Paths.seed(for: s.id)
+            if !fm.fileExists(atPath: seed.path) { try CloudInit.makeSeed(for: s) }
+            storage.append(VZUSBMassStorageDeviceConfiguration(
+                attachment: try VZDiskImageStorageDeviceAttachment(url: seed, readOnly: true)))
+        }
+        if s.baseImage != nil {
+            // Tiny read-only disk that tells the guest firewall which network mode to enforce.
+            try CloudInit.makeConfigDisk(for: s)
+            storage.append(VZUSBMassStorageDeviceConfiguration(
+                attachment: try VZDiskImageStorageDeviceAttachment(url: Paths.config(forDisk: s.id), readOnly: true)))
+        }
         if let iso = s.installerISO {
             let isoURL = URL(fileURLWithPath: iso)
             guard fm.fileExists(atPath: iso) else {
@@ -131,14 +169,16 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
         }
         config.storageDevices = storage
 
-        // The ONE shared folder. Mount in guest: mount -t virtiofs workspace /mnt/workspace
-        let share = VZVirtioFileSystemDeviceConfiguration(tag: "workspace")
-        share.share = VZSingleDirectoryShare(
-            directory: VZSharedDirectory(url: shareURL, readOnly: s.projectReadOnly))
-        config.directorySharingDevices = [share]
+        // At most ONE shared folder (none at all if the user did not pick one).
+        if let shareURL {
+            let share = VZVirtioFileSystemDeviceConfiguration(tag: "workspace")
+            share.share = VZSingleDirectoryShare(
+                directory: VZSharedDirectory(url: shareURL, readOnly: s.projectReadOnly))
+            config.directorySharingDevices = [share]
+        }
 
         // Network: no device at all unless explicitly enabled.
-        if s.networkEnabled {
+        if Self.needsNetwork(s) {
             let net = VZVirtioNetworkDeviceConfiguration()
             net.attachment = VZNATNetworkDeviceAttachment()
             config.networkDevices = [net]
@@ -148,7 +188,7 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
 
         // Display + input so any Linux installer / desktop works.
         let gpu = VZVirtioGraphicsDeviceConfiguration()
-        gpu.scanouts = [VZVirtioGraphicsScanoutConfiguration(widthInPixels: 1280, heightInPixels: 800)]
+        gpu.scanouts = [VZVirtioGraphicsScanoutConfiguration(widthInPixels: 1440, heightInPixels: 900)]
         config.graphicsDevices = [gpu]
         config.keyboards = [VZUSBKeyboardConfiguration()]
         config.pointingDevices = [VZUSBScreenCoordinatePointingDeviceConfiguration()]
@@ -208,6 +248,7 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
 
     private func appendConsole(_ text: String) {
         consoleLog.append(text)
+        if !setupComplete, consoleLog.contains("MACBOX_SETUP_COMPLETE") { setupComplete = true }
         if consoleLog.count > 200_000 { consoleLog = String(consoleLog.suffix(150_000)) }
     }
 

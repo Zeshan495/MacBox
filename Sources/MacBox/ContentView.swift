@@ -2,40 +2,93 @@ import SwiftUI
 import AppKit
 import Virtualization
 
+// MARK: - Root
+
 struct ContentView: View {
     @EnvironmentObject var store: SandboxStore
+    @StateObject private var installer = ImageInstaller()
     @State private var selection: UUID?
     @State private var showingCreate = false
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $selection) {
-                ForEach(store.sandboxes) { s in
-                    SidebarRow(sandbox: s, runner: store.runner(for: s.id)).tag(s.id)
+        if !ImageInstaller.isInstalled && installer.phase != .done {
+            GetReadyView(installer: installer)
+        } else {
+            NavigationSplitView {
+                List(selection: $selection) {
+                    ForEach(store.sandboxes) { s in
+                        SidebarRow(sandbox: s, runner: store.runner(for: s.id)).tag(s.id)
+                    }
+                }
+                .navigationTitle("My safe boxes")
+                .toolbar {
+                    ToolbarItem {
+                        Button { showingCreate = true } label: { Label("New safe box", systemImage: "plus") }
+                    }
+                }
+            } detail: {
+                if let id = selection, let s = store.sandboxes.first(where: { $0.id == id }) {
+                    SandboxDetailView(sandbox: s, runner: store.runner(for: s.id)).id(s.id)
+                } else {
+                    WelcomeView { showingCreate = true }
                 }
             }
-            .navigationTitle("Sandboxes")
-            .toolbar {
-                ToolbarItem {
-                    Button { showingCreate = true } label: { Label("New sandbox", systemImage: "plus") }
-                }
+            .sheet(isPresented: $showingCreate) {
+                CreateSandboxView { new in selection = new.id }
             }
-        } detail: {
-            if let id = selection, let s = store.sandboxes.first(where: { $0.id == id }) {
-                SandboxDetailView(sandbox: s, runner: store.runner(for: s.id)).id(s.id)
-            } else {
-                VStack(spacing: 8) {
-                    Image(systemName: "lock.shield").font(.system(size: 44)).foregroundStyle(.secondary)
-                    Text("No sandbox selected").font(.headline)
-                    Text("Create one to run an AI agent with access to a single project folder.")
-                        .foregroundStyle(.secondary)
-                    Button("New sandbox") { showingCreate = true }.buttonStyle(.borderedProminent)
-                }
+            .onAppear { if selection == nil { selection = store.sandboxes.first?.id } }
+        }
+    }
+}
+
+// MARK: - First run: download the Linux disk
+
+struct GetReadyView: View {
+    @ObservedObject var installer: ImageInstaller
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "lock.shield.fill").font(.system(size: 56)).foregroundStyle(.tint)
+            Text("Welcome to MacBox").font(.largeTitle.bold())
+            Text("MacBox gives you a private computer inside your Mac. Anything you run in it is locked away from your own files, passwords and accounts.")
+                .multilineTextAlignment(.center).frame(maxWidth: 460).foregroundStyle(.secondary)
+
+            switch installer.phase {
+            case .idle:
+                Button("Get started") { Task { await installer.install() } }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                Text("One-time download, about 500 MB.").font(.caption).foregroundStyle(.secondary)
+            case .downloading(let f):
+                ProgressView(value: f) { Text("Downloading… \(Int(f * 100))%") }.frame(width: 320)
+            case .verifying:
+                ProgressView("Checking the download…")
+            case .unpacking:
+                ProgressView("Getting things ready…")
+            case .done:
+                Text("Ready!")
+            case .failed(let message):
+                Text(message).foregroundStyle(.red).multilineTextAlignment(.center).frame(maxWidth: 460)
+                Button("Try again") { Task { await installer.install() } }
+                    .buttonStyle(.borderedProminent)
             }
         }
-        .sheet(isPresented: $showingCreate) {
-            CreateSandboxView { new in selection = new.id }
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct WelcomeView: View {
+    var onCreate: () -> Void
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "shippingbox.fill").font(.system(size: 52)).foregroundStyle(.tint)
+            Text("Make your first safe box").font(.title.bold())
+            Text("A safe box is a separate computer that lives inside this window. Open websites, run apps or try risky files there. If anything goes wrong, erase the box and your Mac is untouched.")
+                .multilineTextAlignment(.center).frame(maxWidth: 460).foregroundStyle(.secondary)
+            Button("Create a safe box", action: onCreate)
+                .buttonStyle(.borderedProminent).controlSize(.large)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -48,7 +101,7 @@ struct SidebarRow: View {
             Circle().fill(color).frame(width: 9, height: 9)
             VStack(alignment: .leading) {
                 Text(sandbox.name)
-                Text(runner.state.rawValue).font(.caption).foregroundStyle(.secondary)
+                Text(statusText(runner.state)).font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -63,6 +116,27 @@ struct SidebarRow: View {
     }
 }
 
+func internetHelp(_ choice: CreateSandboxView.InternetChoice) -> String {
+    switch choice {
+    case .off:
+        return "The box is completely cut off from the internet. Web apps will not work."
+    case .normal:
+        return "Needed for websites and email. The box can reach the internet but still cannot see your Mac's files."
+    case .tor:
+        return "Everything the box sends goes through the Tor network, which hides your location from websites. It is slower, and some sites block Tor. Logging in to your own accounts still reveals who you are."
+    }
+}
+
+func statusText(_ state: VMState) -> String {
+    switch state {
+    case .stopped: return "Off"
+    case .starting: return "Starting…"
+    case .running: return "On"
+    case .stopping: return "Shutting down…"
+    case .error: return "Problem"
+    }
+}
+
 // MARK: - Create
 
 struct CreateSandboxView: View {
@@ -70,63 +144,92 @@ struct CreateSandboxView: View {
     @Environment(\.dismiss) private var dismiss
     var onCreated: (SandboxConfig) -> Void
 
-    @State private var draft = SandboxConfig(name: "My sandbox", projectPath: "")
+    enum Power: String, CaseIterable { case light = "Light", standard = "Standard" }
+
+    @State private var name = "My safe box"
+    @State private var chosenApps: Set<String> = Set(AppCatalog.defaultIDs)
+    @State private var folderPath = ""
+    @State private var readOnly = false
+    enum InternetChoice: String, CaseIterable { case off = "Off", normal = "Normal", tor = "Through Tor" }
+    @State private var internet: InternetChoice = .normal
+    @State private var power: Power = .standard
     @State private var errorText: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Create a sandbox").font(.title2.bold())
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("New safe box").font(.title.bold())
 
-            TextField("Name", text: $draft.name)
+                TextField("Name", text: $name).textFieldStyle(.roundedBorder)
 
-            GroupBox("Project folder (the only thing the agent can see)") {
-                HStack {
-                    Text(draft.projectPath.isEmpty ? "No folder selected" : draft.projectPath)
-                        .lineLimit(1).truncationMode(.middle)
-                        .foregroundStyle(draft.projectPath.isEmpty ? .secondary : .primary)
-                    Spacer()
-                    Button("Choose…") { chooseFolder() }
+                section("1. What do you want inside?") {
+                    ForEach(AppCatalog.all) { app in
+                        Toggle(isOn: Binding(
+                            get: { chosenApps.contains(app.id) },
+                            set: { on in if on { chosenApps.insert(app.id) } else { chosenApps.remove(app.id) } }
+                        )) {
+                            VStack(alignment: .leading) {
+                                Text(app.title)
+                                Text(app.detail).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                 }
-                Toggle("Read-only", isOn: $draft.projectReadOnly)
-            }
 
-            GroupBox("Resources") {
-                Stepper("CPU cores: \(draft.cpus)", value: $draft.cpus, in: 1...max(1, ProcessInfo.processInfo.processorCount))
-                Stepper("Memory: \(draft.memoryGB) GB", value: $draft.memoryGB, in: 1...32)
-                Stepper("Disk: \(draft.diskGB) GB", value: $draft.diskGB, in: 5...200, step: 5)
-            }
+                section("2. Share a folder from your Mac?") {
+                    if folderPath.isEmpty {
+                        Label("Nothing is shared. The box cannot see any of your files. (Most secure)", systemImage: "checkmark.shield")
+                            .foregroundStyle(.green)
+                        Button("Share one folder…") { chooseFolder() }
+                    } else {
+                        Label(folderPath, systemImage: "folder").lineLimit(1).truncationMode(.middle)
+                        Toggle("Box can look but not change (read-only)", isOn: $readOnly)
+                        Button("Don't share anything") { folderPath = "" }
+                    }
+                }
 
-            GroupBox("Network") {
-                Toggle("Allow internet (NAT)", isOn: $draft.networkEnabled)
-                Text(draft.networkEnabled
-                     ? "Warning: v0.1 has no domain filtering. With this on, the guest can reach the whole internet and your local network."
-                     : "Off: the VM has no network device at all.")
-                    .font(.caption)
-                    .foregroundStyle(draft.networkEnabled ? .orange : .secondary)
-            }
+                section("3. Internet") {
+                    Picker("", selection: $internet) {
+                        ForEach(InternetChoice.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented).labelsHidden()
+                    Text(internetHelp(internet)).font(.caption)
+                        .foregroundStyle(internet == .off ? Color.secondary : Color.orange)
+                    Text("The first-time setup always uses the normal internet briefly to install your apps.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
 
-            GroupBox("Installer ISO (optional, attached read-only)") {
+                section("4. Speed") {
+                    Picker("", selection: $power) {
+                        ForEach(Power.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented).labelsHidden()
+                    Text(power == .light ? "Uses less of your Mac. Good for simple tasks." : "Smoother for browsers and office apps.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                if let errorText { Text(errorText).foregroundStyle(.red).font(.callout) }
+
                 HStack {
-                    Text(draft.installerISO ?? "None").lineLimit(1).truncationMode(.middle)
-                        .foregroundStyle(.secondary)
                     Spacer()
-                    Button("Choose…") { chooseISO() }
-                    if draft.installerISO != nil { Button("Clear") { draft.installerISO = nil } }
+                    Button("Cancel") { dismiss() }
+                    Button("Create") { create() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
-
-            if let errorText { Text(errorText).foregroundStyle(.red).font(.callout) }
-
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }
-                Button("Create") { create() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(draft.projectPath.isEmpty || draft.name.isEmpty)
-            }
+            .padding(24)
         }
-        .padding(20)
-        .frame(width: 520)
+        .frame(width: 540, height: 640)
+    }
+
+    @ViewBuilder
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            content()
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
     }
 
     private func chooseFolder() {
@@ -135,27 +238,33 @@ struct CreateSandboxView: View {
         p.canChooseFiles = false
         p.allowsMultipleSelection = false
         p.prompt = "Share this folder"
+        p.message = "Pick ONE folder to share with the box. Click the folder once so it is highlighted."
         if p.runModal() == .OK, let url = p.url {
             do {
-                try FolderPolicy.validate(url)
-                draft.projectPath = url.path
+                folderPath = try FolderPolicy.validate(url).path
                 errorText = nil
             } catch { errorText = error.localizedDescription }
         }
     }
 
-    private func chooseISO() {
-        let p = NSOpenPanel()
-        p.canChooseFiles = true
-        p.canChooseDirectories = false
-        p.directoryURL = Paths.images
-        if p.runModal() == .OK, let url = p.url { draft.installerISO = url.path }
-    }
-
     private func create() {
+        let cores = ProcessInfo.processInfo.processorCount
+        let ramGB = Int(ProcessInfo.processInfo.physicalMemory / 1_073_741_824)
+        var s = SandboxConfig(name: name.trimmingCharacters(in: .whitespaces), projectPath: folderPath)
+        s.projectReadOnly = readOnly
+        s.networkEnabled = internet != .off
+        s.torMode = internet == .tor
+        s.baseImage = Paths.baseImage.path
+        s.apps = AppCatalog.all.map(\.id).filter { chosenApps.contains($0) }
+        switch power {
+        case .light:
+            s.cpus = min(2, cores); s.memoryGB = 2
+        case .standard:
+            s.cpus = max(2, min(4, cores / 2)); s.memoryGB = ramGB >= 16 ? 6 : 4
+        }
         do {
-            try store.create(draft)   // stores the canonical folder path; id is unchanged
-            onCreated(draft)
+            try store.create(s)
+            onCreated(s)
             dismiss()
         } catch { errorText = error.localizedDescription }
     }
@@ -163,15 +272,20 @@ struct CreateSandboxView: View {
 
 // MARK: - Detail
 
-enum DetailTab: String, CaseIterable { case display = "Display", log = "Serial log", permissions = "Permissions", audit = "Audit" }
+enum DetailTab: String, CaseIterable { case screen = "Screen", safety = "Safety", activity = "Activity" }
 
 struct SandboxDetailView: View {
     @EnvironmentObject var store: SandboxStore
     let sandbox: SandboxConfig
     @ObservedObject var runner: VMRunner
-    @State private var tab: DetailTab = .display
+    @State private var tab: DetailTab = .screen
     @State private var confirmReset = false
     @State private var confirmDelete = false
+    @State private var restartAfterSetup = false
+    @State private var errorText: String?
+
+    private var idle: Bool { runner.state == .stopped || runner.state == .error }
+    private var firstRun: Bool { sandbox.baseImage != nil && sandbox.setupDone != true }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -184,45 +298,73 @@ struct SandboxDetailView: View {
 
             Group {
                 switch tab {
-                case .display: displayTab
-                case .log: logTab
-                case .permissions: permissionsTab
-                case .audit: AuditView(sandboxID: sandbox.id, refresh: runner.state)
+                case .screen: screenTab
+                case .safety: safetyTab
+                case .activity: activityTab
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .alert("Reset sandbox?", isPresented: $confirmReset) {
-            Button("Reset", role: .destructive) { store.reset(sandbox) }
+        .onChange(of: runner.setupComplete) { done in
+            if done {
+                store.finishSetup(sandbox.id)
+                restartAfterSetup = true
+            }
+        }
+        .onChange(of: runner.state) { newState in
+            if newState == .stopped && restartAfterSetup {
+                restartAfterSetup = false
+                Task {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    if let s = store.sandboxes.first(where: { $0.id == sandbox.id }) { runner.start(s) }
+                }
+            }
+        }
+        .alert("Erase this box and start fresh?", isPresented: $confirmReset) {
+            Button("Erase", role: .destructive) { store.reset(sandbox) }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("Erases everything inside the VM's disk. Your project folder on the Mac is not touched.") }
-        .alert("Delete sandbox?", isPresented: $confirmDelete) {
+        } message: { Text("Everything inside the box is removed and it is set up again. Your Mac and any shared folder are not touched.") }
+        .alert("Delete this box?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) { store.delete(sandbox) }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("Deletes the VM and its settings. Your project folder on the Mac is not touched.") }
+        } message: { Text("The box and everything inside it is deleted. Your Mac and any shared folder are not touched.") }
     }
+
+    // MARK: Header
 
     private var header: some View {
         HStack {
             VStack(alignment: .leading) {
                 Text(sandbox.name).font(.title2.bold())
-                Text(runner.state.rawValue).foregroundStyle(.secondary)
+                Text(statusText(runner.state)).foregroundStyle(.secondary)
             }
             Spacer()
-            let idle = runner.state == .stopped || runner.state == .error
-            Button("Start") { runner.start(sandbox) }.buttonStyle(.borderedProminent).disabled(!idle)
-            Button("Stop") { runner.requestStop() }.disabled(runner.state != .running)
-            Button("Force stop", role: .destructive) { runner.forceStop() }
-                .disabled(!(runner.state == .running || runner.state == .stopping || runner.state == .starting))
+            if idle {
+                Button(firstRun ? "Set up and start" : "Turn on") { runner.start(sandbox) }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+            } else {
+                Button("Turn off") { runner.requestStop() }.disabled(runner.state != .running)
+                Button("Force off", role: .destructive) { runner.forceStop() }
+            }
             Menu {
-                if sandbox.installerISO != nil {
-                    Button("Detach installer ISO") {
+                Menu("Internet") {
+                    Button((!sandbox.networkEnabled ? "✓ " : "") + "Off (most secure)") { setInternet(.off) }
+                    Button((sandbox.networkEnabled && sandbox.torMode != true ? "✓ " : "") + "Normal") { setInternet(.normal) }
+                    Button((sandbox.networkEnabled && sandbox.torMode == true ? "✓ " : "") + "Through Tor") { setInternet(.tor) }
+                }.disabled(!idle)
+                Button("Share a different folder…") { chooseFolder() }.disabled(!idle)
+                if sandbox.hasSharedFolder {
+                    Button("Stop sharing my folder") {
                         var s = sandbox
-                        s.installerISO = nil
+                        s.projectPath = ""
                         try? store.update(s)
                     }.disabled(!idle)
+                    Button("Show shared folder in Finder") {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: sandbox.projectPath))
+                    }
                 }
-                Button("Reset…") { confirmReset = true }.disabled(!idle)
+                Divider()
+                Button("Erase and start fresh…") { confirmReset = true }.disabled(!idle)
                 Button("Delete…", role: .destructive) { confirmDelete = true }.disabled(!idle)
             } label: { Image(systemName: "ellipsis.circle") }
             .menuStyle(.borderlessButton).frame(width: 30)
@@ -230,49 +372,113 @@ struct SandboxDetailView: View {
         .padding()
     }
 
-    private var displayTab: some View {
-        ZStack {
-            if let vm = runner.virtualMachine {
-                VMDisplay(virtualMachine: vm)
-            } else {
-                VStack(spacing: 8) {
-                    Image(systemName: "power").font(.largeTitle).foregroundStyle(.secondary)
-                    Text("Sandbox is not running").foregroundStyle(.secondary)
-                    if let e = runner.lastError { Text(e).foregroundStyle(.red).padding(.horizontal) }
-                    if sandbox.installerISO != nil {
-                        Text("An installer ISO is attached. After installing Linux to the disk, remove the ISO so the sandbox boots from disk.")
-                            .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 40)
+    // MARK: Tabs
+
+    private var screenTab: some View {
+        VStack(spacing: 0) {
+            if runner.state == .running && firstRun {
+                Label("Setting up your box and installing apps. This takes 5 to 15 minutes the first time. It will restart by itself when it is done. Please keep MacBox open.",
+                      systemImage: "hourglass")
+                    .font(.callout).padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.15))
+            }
+            ZStack {
+                if let vm = runner.virtualMachine {
+                    VMDisplay(virtualMachine: vm)
+                } else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "power").font(.largeTitle).foregroundStyle(.secondary)
+                        Text("This box is off.").foregroundStyle(.secondary)
+                        Text(firstRun ? "Click \"Set up and start\" to begin." : "Click \"Turn on\" to start it.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if let e = runner.lastError ?? errorText {
+                            Text(e).foregroundStyle(.red).multilineTextAlignment(.center).padding(.horizontal, 40)
+                        }
                     }
                 }
             }
-        }
-        .background(Color.black.opacity(0.06))
-    }
-
-    private var logTab: some View {
-        ScrollView {
-            Text(runner.consoleLog.isEmpty ? "No serial output yet." : runner.consoleLog)
-                .font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black.opacity(0.06))
         }
     }
 
-    private var permissionsTab: some View {
+    private var safetyTab: some View {
         Form {
-            LabeledContent("Shared folder", value: sandbox.projectPath)
-            LabeledContent("Folder access", value: sandbox.projectReadOnly ? "Read-only" : "Read / write")
-            LabeledContent("Internet", value: sandbox.networkEnabled ? "NAT (unfiltered)" : "Blocked (no network device)")
-            LabeledContent("Host credentials", value: "Never shared")
-            LabeledContent("Clipboard", value: "Disabled")
-            LabeledContent("CPU / memory / disk", value: "\(sandbox.cpus) cores / \(sandbox.memoryGB) GB / \(sandbox.diskGB) GB")
-            Section("Inside the guest") {
-                Text("mkdir -p /mnt/workspace && mount -t virtiofs workspace /mnt/workspace")
-                    .font(.system(.body, design: .monospaced)).textSelection(.enabled)
+            Section("What this box can do") {
+                row("folder", "Your files",
+                    sandbox.hasSharedFolder
+                    ? "Only this folder: \(sandbox.projectPath) (\(sandbox.projectReadOnly ? "look only" : "look and change"))"
+                    : "Nothing. It cannot see any of your files.",
+                    good: !sandbox.hasSharedFolder)
+                row("network", "Internet",
+                    !sandbox.networkEnabled ? "Off. Completely cut off."
+                    : sandbox.torMode == true ? "Through Tor. Everything is routed over the Tor network; nothing can bypass it, and the box has no administrator rights to change that."
+                    : "Normal. It can reach websites, but cannot see your Mac.",
+                    good: !sandbox.networkEnabled || sandbox.torMode == true)
+                row("key", "Your passwords and accounts", "Never shared.", good: true)
+                row("doc.on.clipboard", "Copy and paste", "Not shared between your Mac and the box.", good: true)
+                row("cpu", "Power", "\(sandbox.cpus) cores, \(sandbox.memoryGB) GB memory, \(sandbox.diskGB) GB space", good: true)
+            }
+            if sandbox.hasSharedFolder {
+                Section("Where your shared folder appears inside the box") {
+                    Text("In the box, open the Shared folder in your home folder.")
+                }
+            }
+            Section("Good to know") {
+                Text("Nothing inside the box can reach the rest of your Mac. Virtual machines are very strong protection, but no software is perfect, so keep macOS up to date.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func row(_ icon: String, _ title: String, _ text: String, good: Bool) -> some View {
+        HStack(alignment: .top) {
+            Image(systemName: icon).frame(width: 24).foregroundStyle(good ? .green : .orange)
+            VStack(alignment: .leading) {
+                Text(title).bold()
+                Text(text).font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var activityTab: some View {
+        VStack(spacing: 0) {
+            AuditView(sandboxID: sandbox.id, refresh: runner.state)
+            Divider()
+            DisclosureGroup("Technical log") {
+                ScrollView {
+                    Text(runner.consoleLog.isEmpty ? "Nothing yet." : runner.consoleLog)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(height: 120)
+            }.padding(10)
+        }
+    }
+
+    private func setInternet(_ choice: CreateSandboxView.InternetChoice) {
+        var s = sandbox
+        s.networkEnabled = choice != .off
+        s.torMode = choice == .tor
+        try? store.update(s)
+    }
+
+    private func chooseFolder() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = false
+        p.allowsMultipleSelection = false
+        p.prompt = "Share this folder"
+        p.message = "Pick ONE folder to share with the box. Click the folder once so it is highlighted."
+        if p.runModal() == .OK, let url = p.url {
+            do {
+                var s = sandbox
+                s.projectPath = try FolderPolicy.validate(url).path
+                try store.update(s)
+                errorText = nil
+            } catch { errorText = error.localizedDescription }
+        }
     }
 }
 
@@ -284,7 +490,7 @@ struct AuditView: View {
     var body: some View {
         let events = AuditLogger.read(sandboxID)
         if events.isEmpty {
-            Text("No events yet.").foregroundStyle(.secondary)
+            Text("Nothing has happened yet.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             List(events) { e in
                 VStack(alignment: .leading, spacing: 2) {
@@ -309,6 +515,7 @@ struct VMDisplay: NSViewRepresentable {
         let v = VZVirtualMachineView()
         v.virtualMachine = virtualMachine
         v.capturesSystemKeys = true
+        if #available(macOS 14.0, *) { v.automaticallyReconfiguresDisplay = true }
         return v
     }
 
