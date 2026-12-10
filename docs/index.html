@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MacBox: Secure sandbox for AI agents and untrusted apps on Mac</title>
+<meta name="description" content="MacBox runs AI coding agents like Claude Code and Codex, browsers and risky files inside a disposable Linux virtual machine on your Mac. One shared folder at most, internet off, normal or through a VPN with kill switch. Free and open source.">
+<meta name="keywords" content="AI agent sandbox Mac, run Claude Code safely, Codex CLI sandbox, Linux VM macOS, Apple Virtualization framework, disposable virtual machine, VPN kill switch, secure browser Mac, prompt injection protection, Apple Silicon Linux">
+<link rel="canonical" href="https://zeshan495.github.io/MacBox/">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0f172a">
+
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MacBox">
+<meta property="og:title" content="MacBox: Secure sandbox for AI agents on Mac">
+<meta property="og:description" content="Let AI agents and untrusted apps work freely inside a disposable Linux VM, without access to your Mac's files, passwords or accounts.">
+<meta property="og:url" content="https://zeshan495.github.io/MacBox/">
+<meta property="og:image" content="https://zeshan495.github.io/MacBox/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="MacBox: Secure sandbox for AI agents on Mac">
+<meta name="twitter:description" content="Disposable Linux VM for AI agents, browsers and risky files. One shared folder at most, VPN kill switch, free and open source.">
+<meta name="twitter:image" content="https://zeshan495.github.io/MacBox/og.png">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "MacBox",
+  "image": "https://zeshan495.github.io/MacBox/icon.png",
+  "description": "A macOS app that runs AI coding agents, browsers and untrusted files inside a disposable Linux virtual machine with strict file and network controls.",
+  "applicationCategory": "SecurityApplication",
+  "operatingSystem": "macOS 13 or later",
+  "url": "https://zeshan495.github.io/MacBox/",
+  "downloadUrl": "https://github.com/Zeshan495/MacBox/releases/latest",
+  "softwareHelp": "https://github.com/Zeshan495/MacBox#readme",
+  "license": "https://opensource.org/licenses/MIT",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {"@type": "Question", "name": "How is MacBox different from Docker?",
+     "acceptedAnswer": {"@type": "Answer", "text": "Each MacBox box is its own virtual machine with a desktop, a strict folder and network policy, and one-click reset. It is designed for running untrusted AI agents and apps, not for deploying services."}},
+    {"@type": "Question", "name": "Can I run Claude Code or Codex CLI in MacBox?",
+     "acceptedAnswer": {"@type": "Answer", "text": "Yes. Node, npm, Python and Git are preinstalled. Install the agent in the box's terminal, share your project folder, and the agent only sees that folder."}},
+    {"@type": "Question", "name": "Does MacBox work on Intel Macs?",
+     "acceptedAnswer": {"@type": "Answer", "text": "Yes. Apple Silicon Macs get an ARM64 Linux disk and Intel Macs get an x86_64 disk, both built natively."}},
+    {"@type": "Question", "name": "Which VPNs work with MacBox?",
+     "acceptedAnswer": {"@type": "Answer", "text": "Any VPN service that provides OpenVPN (.ovpn) or WireGuard (.conf) files, usually under manual or router setup, plus most company OpenVPN setups. A kill switch blocks all traffic if the VPN drops."}},
+    {"@type": "Question", "name": "Is MacBox free?",
+     "acceptedAnswer": {"@type": "Answer", "text": "Yes. MacBox is free and open source under the MIT license, with no account and no telemetry."}}
+  ]
+}
+</script>
+
+<style>
+  :root {
+    --bg: #f8fafc; --fg: #0f172a; --muted: #475569; --card: #ffffff; --line: #e2e8f0;
+    --accent: #2563eb; --accent-fg: #ffffff; --good: #15803d; --bad: #b91c1c; --code: #0f172a; --code-fg: #e2e8f0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0b1120; --fg: #e2e8f0; --muted: #94a3b8; --card: #111a2e; --line: #1e293b;
+            --accent: #60a5fa; --accent-fg: #0b1120; --good: #4ade80; --bad: #f87171; --code: #020617; --code-fg: #e2e8f0; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 0 20px; }
+  header { padding: 72px 0 48px; }
+  .badge { display: inline-block; font-size: 13px; font-weight: 600; color: var(--muted);
+           border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; }
+  h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.08; letter-spacing: -0.02em; margin: 18px 0 16px; }
+  h1 span { color: var(--accent); }
+  .lede { font-size: 20px; color: var(--muted); max-width: 680px; margin: 0 0 28px; }
+  .cta { display: flex; gap: 12px; flex-wrap: wrap; }
+  .btn { display: inline-block; padding: 12px 20px; border-radius: 10px; font-weight: 600; text-decoration: none; }
+  .btn.primary { background: var(--accent); color: var(--accent-fg); }
+  .btn.ghost { border: 1px solid var(--line); color: var(--fg); }
+  pre { background: var(--code); color: var(--code-fg); padding: 16px; border-radius: 12px; overflow-x: auto;
+        font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 24px 0 0; }
+  section { padding: 44px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 28px; letter-spacing: -0.01em; margin: 0 0 18px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+  .card h3 { margin: 0 0 6px; font-size: 18px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line);
+          border-radius: 14px; overflow: hidden; font-size: 15px; }
+  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .no { color: var(--bad); font-weight: 600; } .yes { color: var(--good); font-weight: 600; }
+  .table-wrap { overflow-x: auto; }
+  details { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin-bottom: 10px; }
+  summary { font-weight: 600; cursor: pointer; }
+  details p { color: var(--muted); margin: 10px 0 0; }
+  footer { padding: 36px 0 60px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img src="icon.png" alt="MacBox app icon: a box with a green shield" width="96" height="96" style="display:block;margin-bottom:18px">
+    <span class="badge">Free · Open source · macOS 13+ · Apple Silicon and Intel</span>
+    <h1>Let AI agents work freely.<br><span>Keep your Mac out of reach.</span></h1>
+    <p class="lede">MacBox runs AI coding agents, browsers and risky files inside a disposable Linux virtual machine. They get one folder at most, the internet only the way you choose, and none of your passwords, keys or accounts.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/Zeshan495/MacBox/releases/latest">Download MacBox</a>
+      <a class="btn ghost" href="https://github.com/Zeshan495/MacBox">View on GitHub</a>
+    </div>
+    <pre><code>curl -fsSL https://raw.githubusercontent.com/Zeshan495/MacBox/main/install.sh | MACBOX_REPO=Zeshan495/MacBox bash</code></pre>
+  </header>
+
+  <section>
+    <h2>Why MacBox?</h2>
+    <p>Agents like Claude Code, Codex CLI and Aider run commands and edit files on their own. On your normal Mac they act with <em>your</em> permissions. A prompt injection hidden in a repository, a malicious package, or a plain mistake can read your SSH keys or delete your work. MacBox puts a real wall in between: a separate Linux computer that only gets what you hand it.</p>
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Agent on your Mac</th><th>Agent in MacBox</th></tr></thead>
+      <tbody>
+        <tr><td>Reads <code>~/.ssh</code>, <code>~/.aws</code>, browser data</td><td class="no">Yes</td><td class="yes">No</td></tr>
+        <tr><td>Sees your other projects and Documents</td><td class="no">Yes</td><td class="yes">Only the one folder you share, or none</td></tr>
+        <tr><td>Internet</td><td class="no">Unrestricted</td><td class="yes">Off, normal, or VPN with kill switch</td></tr>
+        <tr><td>Undo the damage</td><td class="no">Hard</td><td class="yes">One click: erase and start fresh</td></tr>
+        <tr><td>Your clipboard</td><td class="no">Shared</td><td class="yes">Off unless you switch it on</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>Features</h2>
+    <div class="grid">
+      <div class="card"><h3>Linux desktop in a minute</h3><p>Debian 12 with XFCE, Firefox, terminal, Git, Python and Node, prebuilt so new boxes start fast.</p></div>
+      <div class="card"><h3>One folder, or nothing</h3><p>Refuses your home folder, Desktop, Documents, system folders and anything holding SSH or cloud keys.</p></div>
+      <div class="card"><h3>VPN with kill switch</h3><p>Import an OpenVPN or WireGuard file. If the VPN drops, the box goes offline instead of leaking your real IP.</p></div>
+      <div class="card"><h3>Internet your way</h3><p>Off (no network card at all), normal, or VPN only, chosen per box.</p></div>
+      <div class="card"><h3>Erase and start fresh</h3><p>Discard everything an agent did inside the box in one click. Your Mac is never touched.</p></div>
+      <div class="card"><h3>Native and private</h3><p>Apple's Virtualization framework, ARM64 or x86_64 Linux. No kernel extensions, no account, no telemetry.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Who it's for</h2>
+    <div class="grid">
+      <div class="card"><h3>Developers using AI agents</h3><p>Let Claude Code, Codex CLI or Aider run commands without giving them your whole machine.</p></div>
+      <div class="card"><h3>Opening untrusted things</h3><p>Unknown repositories, scripts, downloads and websites, kept away from your files.</p></div>
+      <div class="card"><h3>Privacy-minded browsing</h3><p>A separate browser that can only reach the internet through your VPN.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Questions</h2>
+    <details><summary>How is this different from Docker?</summary><p>Each box is its own virtual machine with a desktop, a strict folder and network policy, and one-click reset. It is designed for untrusted agents and apps rather than for deploying services.</p></details>
+    <details><summary>Can I run Claude Code or Codex CLI in it?</summary><p>Yes. Node, npm, Python and Git are preinstalled. Install the agent in the box's terminal, share your project folder, and the agent only sees that folder.</p></details>
+    <details><summary>Does it work on Intel Macs?</summary><p>Yes. Apple Silicon Macs get an ARM64 Linux disk and Intel Macs get an x86_64 disk, both built natively.</p></details>
+    <details><summary>Which VPNs work?</summary><p>Any VPN service that offers OpenVPN (.ovpn) or WireGuard (.conf) files, usually under "manual setup" or "router setup", plus most company OpenVPN setups.</p></details>
+    <details><summary>Is it safe?</summary><p>Virtual machines are strong isolation, and MacBox enforces its limits from outside the box. It is early beta and has not had an independent audit yet. Keep macOS updated.</p></details>
+    <details><summary>Is it free?</summary><p>Yes. MIT-licensed open source, no account, no telemetry.</p></details>
+  </section>
+
+  <footer>
+    MacBox is an independent open-source project, not affiliated with Apple, Anthropic or OpenAI. ·
+    <a href="https://github.com/Zeshan495/MacBox">Source</a> ·
+    <a href="https://github.com/Zeshan495/MacBox/blob/main/SECURITY.md">Security</a> ·
+    <a href="https://github.com/Zeshan495/MacBox/blob/main/LICENSE">MIT License</a>
+  </footer>
+</div>
+</body>
+</html>

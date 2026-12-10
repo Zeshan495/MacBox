@@ -118,7 +118,7 @@ struct GetReadyView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "lock.shield.fill").font(.system(size: 56)).foregroundStyle(.tint)
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 112, height: 112)
             Text("Welcome to MacBox").font(.largeTitle.bold())
             Text("MacBox gives you a private computer inside your Mac. Anything you run in it is locked away from your own files, passwords and accounts.")
                 .multilineTextAlignment(.center).frame(maxWidth: 460).foregroundStyle(.secondary)
@@ -151,7 +151,7 @@ struct WelcomeView: View {
     var onCreate: () -> Void
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: "shippingbox.fill").font(.system(size: 52)).foregroundStyle(.tint)
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
             Text("Make your first safe box").font(.title.bold())
             Text("A safe box is a separate computer that lives inside this window. Open websites, run apps or try risky files there. If anything goes wrong, erase the box and your Mac is untouched.")
                 .multilineTextAlignment(.center).frame(maxWidth: 460).foregroundStyle(.secondary)
@@ -192,8 +192,8 @@ func internetHelp(_ choice: CreateSandboxView.InternetChoice) -> String {
         return "The box is completely cut off from the internet. Web apps will not work."
     case .normal:
         return "Needed for websites and email. The box can reach the internet but still cannot see your Mac's files."
-    case .tor:
-        return "Everything the box sends goes through the Tor network, which hides your location from websites. It is slower, and some sites block Tor. Logging in to your own accounts still reveals who you are."
+    case .vpn:
+        return "Everything the box sends goes through your VPN. Kill switch: if the VPN drops, the box has no internet at all, so your real connection never leaks."
     }
 }
 
@@ -220,8 +220,9 @@ struct CreateSandboxView: View {
     @State private var chosenApps: Set<String> = Set(AppCatalog.defaultIDs)
     @State private var folderPath = ""
     @State private var readOnly = false
-    enum InternetChoice: String, CaseIterable { case off = "Off", normal = "Normal", tor = "Through Tor" }
+    enum InternetChoice: String, CaseIterable { case off = "Off", normal = "Normal", vpn = "Through VPN" }
     @State private var internet: InternetChoice = .normal
+    @State private var vpnProfile: VPNProfile?
     @State private var power: Power = .standard
     @State private var clipboard = false
     @State private var errorText: String?
@@ -268,8 +269,11 @@ struct CreateSandboxView: View {
                         ForEach(InternetChoice.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented).labelsHidden()
                     Text(internetHelp(internet)).font(.caption)
-                        .foregroundStyle(internet == .off ? Color.secondary : Color.orange)
-                    Text("The first-time setup always uses the normal internet briefly to install your apps.")
+                        .foregroundStyle(internet == .normal ? Color.orange : Color.secondary)
+                    if internet == .vpn {
+                        VPNEditor(profile: $vpnProfile)
+                    }
+                    Text("If you pick optional extra apps, the first start uses the normal internet briefly to download them.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -336,8 +340,12 @@ struct CreateSandboxView: View {
         var s = SandboxConfig(name: name.trimmingCharacters(in: .whitespaces), projectPath: folderPath)
         s.projectReadOnly = readOnly
         s.networkEnabled = internet != .off
-        s.torMode = internet == .tor
+        s.useVPN = internet == .vpn
         s.clipboard = clipboard
+        if internet == .vpn {
+            guard let vpn = vpnProfile else { errorText = "Import your VPN file first (step 3)."; return }
+            if vpn.needsLogin && vpn.username.isEmpty { errorText = "Enter your VPN username and password (step 3)."; return }
+        }
         s.baseImage = Paths.baseImage.path
         s.apps = AppCatalog.all.map(\.id).filter { chosenApps.contains($0) }
         // No extras: the disk is already finished, so the box is ready on its very first start.
@@ -350,6 +358,7 @@ struct CreateSandboxView: View {
         }
         do {
             try store.create(s)
+            if internet == .vpn, let vpn = vpnProfile { try vpn.save(for: s.id) }
             onCreated(s)
             dismiss()
         } catch { errorText = error.localizedDescription }
@@ -369,8 +378,8 @@ struct SandboxDetailView: View {
     @State private var confirmDelete = false
     @State private var restartAfterSetup = false
     @State private var errorText: String?
-    @State private var showingBridges = false
-    @State private var bridgesDraft = ""
+    @State private var showingVPN = false
+    @State private var vpnDraft: VPNProfile?
 
     private var idle: Bool { runner.state == .stopped || runner.state == .error }
     private var firstRun: Bool { sandbox.baseImage != nil && sandbox.setupDone != true }
@@ -408,7 +417,7 @@ struct SandboxDetailView: View {
                 }
             }
         }
-        .sheet(isPresented: $showingBridges) { bridgesSheet }
+        .sheet(isPresented: $showingVPN) { vpnSheet }
         .alert("Erase this box and start fresh?", isPresented: $confirmReset) {
             Button("Erase", role: .destructive) { store.reset(sandbox) }
             Button("Cancel", role: .cancel) {}
@@ -438,18 +447,17 @@ struct SandboxDetailView: View {
             Menu {
                 Menu("Internet") {
                     Button((!sandbox.networkEnabled ? "✓ " : "") + "Off (most secure)") { setInternet(.off) }
-                    Button((sandbox.networkEnabled && sandbox.torMode != true ? "✓ " : "") + "Normal") { setInternet(.normal) }
-                    Button((sandbox.networkEnabled && sandbox.torMode == true ? "✓ " : "") + "Through Tor") { setInternet(.tor) }
+                    Button((sandbox.networkEnabled && sandbox.useVPN != true ? "✓ " : "") + "Normal") { setInternet(.normal) }
+                    Button((sandbox.networkEnabled && sandbox.useVPN == true ? "✓ " : "") + "Through VPN") {
+                        if VPNProfile.load(for: sandbox.id) == nil { openVPNSettings() } else { setInternet(.vpn) }
+                    }
                 }.disabled(!idle)
                 Button((sandbox.clipboard == true ? "✓ " : "") + "Allow copy and paste") {
                     var s = sandbox
                     s.clipboard = !(s.clipboard ?? false)
                     try? store.update(s)
                 }.disabled(!idle)
-                Button("Tor bridges…") {
-                    bridgesDraft = sandbox.torBridges ?? ""
-                    showingBridges = true
-                }.disabled(!idle)
+                Button("VPN settings…") { openVPNSettings() }.disabled(!idle)
                 Button("Share a different folder…") { chooseFolder() }.disabled(!idle)
                 if sandbox.hasSharedFolder {
                     Button("Stop sharing my folder") {
@@ -502,8 +510,8 @@ struct SandboxDetailView: View {
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.orange.opacity(0.15))
             }
-            if runner.state == .running && sandbox.netMode == "tor" {
-                torBanner
+            if runner.state == .running && sandbox.netMode == "vpn" {
+                vpnBanner
             }
             ZStack {
                 if let vm = runner.virtualMachine {
@@ -526,61 +534,58 @@ struct SandboxDetailView: View {
     }
 
     @ViewBuilder
-    private var torBanner: some View {
-        let p = runner.torProgress
-        VStack(alignment: .leading, spacing: 6) {
-            if p == 100 {
-                Label("Connected through Tor", systemImage: "checkmark.shield.fill")
+    private var vpnBanner: some View {
+        let name = VPNProfile.load(for: sandbox.id)?.name ?? "VPN"
+        HStack(alignment: .top, spacing: 8) {
+            switch runner.vpnStatus {
+            case .connected:
+                Label("Connected through \(name)", systemImage: "lock.shield.fill")
                     .font(.callout.bold()).foregroundStyle(.green)
-            } else {
-                ProgressView(value: Double(p ?? 0), total: 100) {
-                    Text(p == nil ? "Starting Tor…" : "Connecting to Tor… \(p!)%").font(.callout.bold())
-                }
-                if let w = runner.torWarning {
-                    Text("Tor says: \(w)").font(.caption).foregroundStyle(.orange).lineLimit(2)
-                }
-                if let started = runner.startedAt {
-                    TimelineView(.periodic(from: .now, by: 15)) { ctx in
-                        if ctx.date.timeIntervalSince(started) > 120 {
-                            Text("Taking a while? Your internet provider may block Tor. Turn the box off, then use ⋯ → Tor bridges… to add bridges.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
+            case .problem(let msg):
+                Label(msg, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout).foregroundStyle(.red)
+            default:
+                ProgressView().controlSize(.small)
+                Text("Connecting to \(name)… The box has no internet until the VPN is up.").font(.callout)
             }
+            Spacer()
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-        .background((p == 100 ? Color.green : Color.purple).opacity(0.10))
+        .background(Color.blue.opacity(0.08))
     }
 
-    private var bridgesSheet: some View {
+    private var vpnSheet: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Tor bridges").font(.title2.bold())
-            Text("If Tor cannot connect, your network may block it. Bridges are hidden entry points that help.")
-                .foregroundStyle(.secondary)
-            Text("1. On your Mac, open bridges.torproject.org\n2. Choose \"obfs4\" and copy the bridge lines\n3. Paste them below (one per line) and click Save")
-                .font(.callout)
-            TextEditor(text: $bridgesDraft)
-                .font(.system(.caption, design: .monospaced))
-                .frame(height: 140)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
-            let kept = CloudInit.cleanBridges(bridgesDraft).split(separator: "\n").count
-            Text(kept == 0 ? "No valid bridge lines yet. Leave empty to connect to Tor directly." : "\(kept) valid bridge line(s).")
-                .font(.caption).foregroundStyle(.secondary)
+            Text("VPN settings").font(.title2.bold())
+            VPNEditor(profile: $vpnDraft)
             HStack {
-                Button("Remove bridges") { bridgesDraft = "" }
+                if VPNProfile.load(for: sandbox.id) != nil {
+                    Button("Remove VPN", role: .destructive) {
+                        VPNProfile.remove(for: sandbox.id)
+                        if sandbox.useVPN == true { setInternet(.normal) }
+                        showingVPN = false
+                    }
+                }
                 Spacer()
-                Button("Cancel") { showingBridges = false }
-                Button("Save") {
-                    var s = sandbox
-                    let cleaned = CloudInit.cleanBridges(bridgesDraft)
-                    s.torBridges = cleaned.isEmpty ? nil : cleaned
-                    try? store.update(s)
-                    showingBridges = false
-                }.buttonStyle(.borderedProminent)
+                Button("Cancel") { showingVPN = false }
+                Button("Save and use VPN") {
+                    guard let v = vpnDraft else { return }
+                    do {
+                        try v.save(for: sandbox.id)
+                        setInternet(.vpn)
+                        showingVPN = false
+                    } catch { errorText = error.localizedDescription }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(vpnDraft == nil || (vpnDraft!.needsLogin && vpnDraft!.username.isEmpty))
             }
         }
-        .padding(20).frame(width: 520)
+        .padding(20).frame(width: 540)
+    }
+
+    private func openVPNSettings() {
+        vpnDraft = VPNProfile.load(for: sandbox.id)
+        showingVPN = true
     }
 
     private var safetyTab: some View {
@@ -593,9 +598,9 @@ struct SandboxDetailView: View {
                     good: !sandbox.hasSharedFolder)
                 row("network", "Internet",
                     !sandbox.networkEnabled ? "Off. Completely cut off."
-                    : sandbox.torMode == true ? "Through Tor. Everything is routed over the Tor network; nothing can bypass it, and the box has no administrator rights to change that."
+                    : sandbox.useVPN == true ? "Through your VPN (\(VPNProfile.load(for: sandbox.id)?.name ?? "not set up")). Kill switch on: if the VPN drops, nothing gets out, and the box has no administrator rights to change that."
                     : "Normal. It can reach websites, but cannot see your Mac.",
-                    good: !sandbox.networkEnabled || sandbox.torMode == true)
+                    good: !sandbox.networkEnabled || sandbox.useVPN == true)
                 row("key", "Your passwords and accounts", "Never shared.", good: true)
                 row("doc.on.clipboard", "Copy and paste",
                     sandbox.clipboard == true ? "Shared with your Mac. Turn off from the ⋯ menu when you don't need it." : "Not shared between your Mac and the box.",
@@ -643,7 +648,7 @@ struct SandboxDetailView: View {
     private func setInternet(_ choice: CreateSandboxView.InternetChoice) {
         var s = sandbox
         s.networkEnabled = choice != .off
-        s.torMode = choice == .tor
+        s.useVPN = choice == .vpn
         try? store.update(s)
     }
 
@@ -704,5 +709,53 @@ struct VMDisplay: NSViewRepresentable {
 
     func updateNSView(_ v: VZVirtualMachineView, context: Context) {
         if v.virtualMachine !== virtualMachine { v.virtualMachine = virtualMachine }
+    }
+}
+
+// MARK: - VPN editor
+
+/// Import a VPN file (.ovpn or .conf) and, if needed, enter the VPN login.
+struct VPNEditor: View {
+    @Binding var profile: VPNProfile?
+    @State private var errorText: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let p = profile {
+                Label("\(p.name) (\(p.kindLabel))", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                if p.needsLogin {
+                    TextField("VPN username", text: Binding(
+                        get: { profile?.username ?? "" }, set: { profile?.username = $0 }))
+                        .textFieldStyle(.roundedBorder)
+                    SecureField("VPN password", text: Binding(
+                        get: { profile?.password ?? "" }, set: { profile?.password = $0 }))
+                        .textFieldStyle(.roundedBorder)
+                    Text("This is your VPN service's login (often a special \"manual setup\" username, not your email).")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Button("Use a different VPN file…") { importFile() }
+            } else {
+                Button("Import VPN file (.ovpn or .conf)…") { importFile() }
+                    .buttonStyle(.borderedProminent)
+                Text("Works with OpenVPN and WireGuard. Most VPN services offer these files under \"manual setup\" or \"router setup\"; company VPNs often use OpenVPN.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let errorText { Text(errorText).font(.caption).foregroundStyle(.red) }
+        }
+    }
+
+    private func importFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose the .ovpn (OpenVPN) or .conf (WireGuard) file from your VPN service."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            var p = try VPNProfile.fromFile(url)
+            if let old = profile, old.kind == p.kind { p.username = old.username; p.password = old.password }
+            profile = p
+            errorText = nil
+        } catch { errorText = error.localizedDescription }
     }
 }

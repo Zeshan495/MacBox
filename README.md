@@ -1,85 +1,139 @@
-# MacBox v0.1
+<p align="center"><img src="docs/icon.png" alt="MacBox icon" width="128" height="128"></p>
 
-A small macOS app that runs a Linux VM (Apple Virtualization.framework) with access to **one** project folder and **no network by default**. Works on Apple Silicon (ARM64 Linux guest) and Intel (x86_64 Linux guest).
+# MacBox: a secure sandbox for AI agents, apps and untrusted files on Mac
 
-## Requirements
-- macOS 13 or newer
-- Xcode command line tools: `xcode-select --install`
+**MacBox runs AI coding agents, browsers and risky files inside a disposable Linux virtual machine on your Mac, so they can't touch your files, passwords or accounts.** Free and open source. Works on Apple Silicon (M1, M2, M3, M4) and Intel Macs.
 
-## Quick start (one command)
+[Download](https://github.com/Zeshan495/MacBox/releases/latest) · [Website](https://zeshan495.github.io/MacBox/) · [How it works](#how-it-works) · [Security model](#security-model) · [FAQ](#faq)
+
+> **Status: early beta.** MacBox works and is improving quickly, but it has not had an independent security audit yet. Read the [honest limits](#limits) before trusting it with anything important.
+
+---
+
+## Why MacBox?
+
+AI agents such as **Claude Code**, **Codex CLI** or **Aider** can run commands, install packages and edit files by themselves. On your normal Mac, they run with *your* permissions: they can read your SSH keys, browser data, documents and every other project. A prompt injection hidden in a README, a malicious npm package, or a simple mistake can delete files or send private data out.
+
+macOS app sandboxing doesn't help here, because a terminal tool runs as you. **MacBox puts a real wall in between: a separate Linux computer** (a virtual machine) that only gets what you explicitly hand it.
+
+| | Agent on your Mac | Agent inside MacBox |
+|---|---|---|
+| Reads `~/.ssh`, `~/.aws`, browser profiles | Yes | **No.** They don't exist in the box |
+| Sees your other projects and Documents | Yes | **No.** Only the one folder you share (or none) |
+| Internet | Unrestricted | **Your choice:** off, normal, or through a VPN with a kill switch |
+| Undo the damage | Hard | **One click:** "Erase and start fresh" |
+| Your clipboard | Shared | **Not shared** unless you switch it on |
+
+## Who it's for
+
+- **Developers using AI coding agents** who want them to work freely without risking their machine.
+- **Anyone opening untrusted things**: unknown repositories, scripts, downloads or websites.
+- **Privacy-minded users** who want a separate browser that can only go online through their VPN.
+- **Security researchers and students** who need a throwaway Linux desktop on a Mac.
+
+## Features
+
+- **One-click Linux desktop**: Debian 12 with XFCE, Firefox, a terminal, Git, Python and Node, ready in about a minute.
+- **Share one folder, or nothing**: MacBox refuses to share your home folder, Desktop, Documents, system folders or anything containing `.ssh` / `.aws` / `.gnupg` keys.
+- **Internet control per box**: **Off** (no network card at all), **Normal**, or **Through VPN**.
+- **VPN with kill switch**: import an **OpenVPN** (`.ovpn`) or **WireGuard** (`.conf`) file. If the VPN drops, the box has no internet, so your real IP never leaks. Works with most VPN services' "manual setup" files and with company VPNs.
+- **Optional copy and paste**, off by default, switchable per box.
+- **Erase and start fresh** in one click; your Mac and shared folder are never touched.
+- **Activity log** of what each box was allowed to do (never file contents).
+- **Optional extra apps**: LibreOffice, VLC, Thunderbird, Chromium, compilers.
+- **Updates itself**: the app and the Linux disk update from inside MacBox.
+- **Native speed** with Apple's Virtualization framework: ARM64 Linux on Apple Silicon, x86_64 Linux on Intel. No emulation.
+- **No kernel extensions, no root helper, no account, no telemetry.**
+
+## Install
+
+Requires **macOS 13 Ventura or newer**.
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Zeshan495/MacBox/main/install.sh | MACBOX_REPO=Zeshan495/MacBox bash
 ```
-Installs MacBox and opens it. Then, with no Terminal needed:
-1. **Get started** downloads a finished Linux desktop disk (about 1 GB, once) from GitHub, with a progress bar.
-2. **Create a safe box**: tick the apps you want (browser, office, email, video, developer tools), choose whether to share a folder (default: nothing) and whether the internet is allowed, then **Create**.
-3. **Turn on**: the desktop appears in about a minute. Firefox, Tor, a terminal, Git, Python and Node are already installed. Optional extras (LibreOffice, VLC, Thunderbird, Chromium) download once on the first start.
-4. Later: **Turn on / Turn off**. Use the ⋯ menu to cut off the internet, change the shared folder, or erase the box and start fresh.
 
-The most secure setup is: no shared folder and internet off after setup. Nothing in the box can see your Mac's files, passwords or accounts.
+The installer downloads the latest release, checks its SHA-256 checksum, installs MacBox in `/Applications` and opens it. Then:
 
-## Internet modes
-Choose per box (and change any time from the ⋯ menu while the box is off):
-- **Off**: the box has no network card at all.
-- **Normal**: direct internet. The box still cannot see your Mac's files.
-- **Through Tor**: Tor runs inside the box and a firewall forces every connection through it (TCP via Tor, DNS via Tor, everything else including IPv6 and UDP blocked). The `agent` user has no administrator rights in this mode, so apps cannot switch the firewall off. The firewall mode is read at every boot from a tiny read-only disk, and if that disk is missing the box fails closed (no network).
+1. **Get started**: downloads the ready-made Linux desktop (about 1 GB, once) with a progress bar.
+2. **Create a safe box**: choose a folder to share (default: nothing), internet mode, copy and paste, and optional extra apps.
+3. **Turn on**: the desktop appears in about a minute.
 
-MacBox shows Tor's connection progress ("Connecting to Tor… 45%"). If your network blocks Tor, turn the box off and use ⋯ → **Tor bridges…** to paste obfs4 bridges from bridges.torproject.org.
+Prefer clicking? Download `MacBox.zip` from [Releases](https://github.com/Zeshan495/MacBox/releases/latest), move MacBox to Applications, then right-click it and choose **Open** the first time (the app is not yet notarized by Apple).
 
-The network policy itself ships inside the app and is handed to the box on every start (`image/policy/policy.sh`), so fixes do not need a new Linux disk.
+## How it works
 
-Tor hides your location from websites; it is not a full anonymity guarantee. A normal browser like Firefox ESR is easier to fingerprint than Tor Browser, and logging in to personal accounts identifies you. Your internet provider can see that you use Tor.
-
-## Updates and version
-The bottom of the sidebar shows the MacBox version and the Linux disk in use. MacBox checks GitHub on launch: **Update now** downloads the new app, verifies its checksum, replaces itself and reopens (turn your boxes off first). When a newer Linux disk is published, **Download new Linux disk** fetches it for new boxes; existing boxes are not changed.
-
-## Copy and paste
-Off by default. Switch it on per box (when creating it, or ⋯ → **Allow copy and paste** while the box is off). It uses Apple's built-in SPICE clipboard channel and the `spice-vdagent` helper in the disk. Only use it for boxes you trust: the box can read what you copy and can put text on your clipboard.
-
-## How the Linux disk is built
-GitHub Actions builds the disk on native ARM and Intel Linux machines (`scripts/bake-image.sh`, `image/`): it takes the official Debian 12 cloud image, installs the XFCE desktop, Firefox, Tor and developer tools, removes the SSH server, adds the MacBox firewall service, then compresses it. Your Mac downloads the finished disk once; every box is an instant copy-on-write clone of it.
-
-## Install from GitHub
-Once a release is published (see "Publishing" below):
-```bash
-curl -fsSL https://raw.githubusercontent.com/OWNER/MacBox/main/install.sh | MACBOX_REPO=OWNER/MacBox bash
 ```
-This downloads the latest universal build (Apple Silicon + Intel), verifies its checksum, installs it to `/Applications`, and clears the quarantine flag (the app is ad-hoc signed, not notarized). Or download `MacBox.zip` from the Releases page and drag the app to Applications; the first launch then needs right-click > Open.
-
-## Publishing (maintainer)
-```bash
-git tag v0.1.0 && git push origin main --tags
+ macOS
+ └─ MacBox.app (SwiftUI)
+     └─ Apple Virtualization.framework
+         └─ Linux VM ("box"): Debian 12 + XFCE desktop
+              • its own disk (instant copy-on-write clone)
+              • at most ONE shared folder (virtiofs)
+              • network card only if you allow internet
+              • firewall policy delivered read-only by the app at every start
 ```
-The GitHub Actions workflow builds the universal app on a macOS runner and attaches `MacBox.zip` to a new Release.
+
+- **The Linux disk is built on GitHub**, not on your Mac. GitHub Actions takes the official Debian 12 cloud image, installs the desktop, Firefox, OpenVPN, WireGuard and developer tools, removes the SSH server, adds MacBox's firewall service and compresses it ([scripts/bake-image.sh](scripts/bake-image.sh), [image/](image/)). Your Mac downloads the finished disk once; each box is a copy-on-write clone of it.
+- **The network policy ships inside the app** ([image/policy/policy.sh](image/policy/policy.sh)) and is handed to the box on a read-only disk at every start. If that disk is missing, the box **fails closed** (no network).
+
+## Security model
+
+MacBox assumes whatever runs inside the box **may be malicious**, and enforces limits from the outside:
+
+- **Isolation by a virtual machine**, not by the agent's good behaviour.
+- **Files**: one validated shared folder at most (symlinks resolved first), optionally read-only. Nothing else from your Mac is visible.
+- **Secrets**: no keys, passwords or credentials are ever passed into a box.
+- **Devices**: no USB passthrough, audio, bridged networking or extra shares. Clipboard only if you switch it on.
+- **VPN mode**: the firewall only allows traffic to your VPN server outside the tunnel; DNS goes through the VPN; server names are looked up on the Mac; the box user loses administrator rights so nothing inside can disable the kill switch. VPN files are cleaned of anything that runs scripts (`up`, `plugin`, `script-security`, WireGuard `PostUp`, ...). VPN files and logins stay on your Mac, readable only by your user.
+- **Recovery**: erase a box at any time; the copy-on-write disk is discarded.
+
+See [SECURITY.md](SECURITY.md) to report a vulnerability.
+
+## FAQ
+
+**How is this different from Docker?**
+Docker containers share your Mac's Linux VM kernel and are built for servers. MacBox gives each box its own virtual machine with a desktop, a strict folder and network policy, and one-click reset, designed for running untrusted agents and apps rather than deploying services.
+
+**Can I run Claude Code, Codex CLI or other agents in it?**
+Yes. Node, npm, Python and Git are preinstalled. Install the agent inside the box's terminal, share your project folder, and run it there. The agent only sees that folder.
+
+**Does it work on Intel Macs?**
+Yes. Intel Macs get an x86_64 Linux disk, Apple Silicon Macs get an ARM64 disk. Both are built natively.
+
+**Which VPNs work?**
+Any service that provides OpenVPN (`.ovpn`) or WireGuard (`.conf`) configuration files, usually under "manual setup" or "router setup", plus most company VPNs that use OpenVPN.
+
+**Is it free?** Yes, MIT-licensed open source.
+
+**Does MacBox collect data?** No. It only contacts GitHub to download releases and check for updates.
+
+**Where is my data?** `~/Library/Application Support/MacBox/`.
+
+## Limits
+
+Honest list of what MacBox does **not** do yet:
+- No independent security audit. Virtual machines are strong isolation, but hypervisor bugs exist; keep macOS updated.
+- Not notarized by Apple yet (ad-hoc signed).
+- Normal internet mode is unfiltered (no per-website allow list yet).
+- The shared-folder check is path-based: if you share a folder containing secrets, the box can read them.
 
 ## Build from source
+
 ```bash
-cd MacBox
-./scripts/build.sh        # builds build/MacBox.app, signed with the virtualization entitlement
-./scripts/fetch-iso.sh    # downloads + verifies the Alpine ISO matching your Mac's architecture
+xcode-select --install
+git clone https://github.com/Zeshan495/MacBox.git && cd MacBox
+swift test                 # unit tests (folder policy, VPN file cleaning, updater)
+./scripts/build.sh         # builds build/MacBox.app (universal, signed with the virtualization entitlement)
 open build/MacBox.app
 ```
 
-## Manual install with an ISO (advanced)
-1. **New sandbox** → pick a project folder, leave internet off, choose the downloaded Alpine ISO from `~/Library/Application Support/MacBox/images/`.
-2. **Start**. The Display tab shows the VM. Log in as `root` (no password) on the Alpine live ISO.
-3. Install to the VM disk: run `setup-alpine`, answer the prompts, choose `sys` mode on `vda`, then power off.
-4. Menu (…) → **Detach installer ISO**, then **Start** again. It now boots from its own disk.
-5. In the guest, mount your project: `mkdir -p /mnt/workspace && mount -t virtiofs workspace /mnt/workspace`
-6. Installing agent tooling (Node, Python, your CLI agent) needs the internet. Either enable NAT for that setup session, or do it with the sandbox network on and turn it back off afterwards via a new sandbox cloned from the prepared disk (v0.1 has no clone button yet).
+Releases: push a tag like `v0.8.0`. The workflow builds the universal app, stamps the version, bakes both Linux disks on native ARM and Intel runners, and publishes everything to GitHub Releases.
 
-## What is enforced (on the host, not by the agent's good behaviour)
-- Exactly one virtiofs share, validated first: refuses `/`, your home folder or any parent of it, Desktop/Documents/Downloads/Library themselves, system paths, and folders containing `.ssh`, `.aws`, `.gnupg`, `.kube`, etc.
-- No network device unless you turn it on.
-- No clipboard, audio, USB passthrough, bridged networking or extra shares are ever added.
-- Reset wipes the guest disk; Delete removes the VM. Your project folder is never touched by either.
-- Per-sandbox audit log (start/stop/permissions, no file contents).
+## License
 
-## Not done yet (honest list)
-- Domain allow-listing. v0.1 network is all or nothing (NAT).
-- Guest-side agent runner and a streaming terminal (use the Display tab; serial log is read-only).
-- Sandbox clone/snapshot, clipboard grant, multiple agents.
-- VM-level isolation tests. Unit tests cover the folder-sharing policy (`swift test`); none of this has been security-reviewed.
-- The file-share check is a path-based guard, not a defence against a hostile project folder that you chose yourself.
+MIT. See [LICENSE](LICENSE).
 
-Data lives in `~/Library/Application Support/MacBox/`.
+---
+
+*Keywords: AI agent sandbox for Mac, run Claude Code safely, Codex CLI sandbox, secure Linux VM for macOS, Apple Virtualization framework app, disposable virtual machine, isolated browser, VPN kill switch, prompt injection protection, Apple Silicon Linux desktop.*

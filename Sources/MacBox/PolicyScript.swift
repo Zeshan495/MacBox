@@ -4,7 +4,10 @@ enum PolicyScript {
     static let text = ##"""
 #!/bin/sh
 # MacBox network policy. Delivered by the MacBox app on every start (read-only disk) and run
-# as root before networking comes up. Argument: off | direct | tor | anything else = locked.
+# as root before networking comes up.
+#   policy.sh off|direct|vpn|<other = locked>   apply the firewall for this mode
+#   policy.sh vpn-start                          (internal) bring the VPN up once the network is up
+#   policy.sh vpn-dns <dev> ...                  (internal) OpenVPN "up" hook: send DNS through the VPN
 MODE="$1"
 
 say() { [ -e /dev/hvc0 ] && echo "MACBOX_NET $*" > /dev/hvc0 2>/dev/null; return 0; }
@@ -42,53 +45,105 @@ lock_policies() {
   iptables -P INPUT DROP; iptables -P OUTPUT DROP; iptables -P FORWARD DROP
   ip6tables -P INPUT DROP; ip6tables -P OUTPUT DROP; ip6tables -P FORWARD DROP
 }
-write_torrc() {
-  cat > /etc/tor/torrc <<'TORRC'
-SocksPort 9050
-TransPort 127.0.0.1:9040
-DNSPort 127.0.0.1:9053
-AutomapHostsOnResolve 1
-VirtualAddrNetworkIPv4 10.192.0.0/10
-ClientOnly 1
-Log notice stdout
-TORRC
-  if [ -s /run/macbox/bridges ]; then
-    echo "UseBridges 1" >> /etc/tor/torrc
-    echo "ClientTransportPlugin obfs4 exec /usr/bin/obfs4proxy" >> /etc/tor/torrc
-    while IFS= read -r line; do
-      [ -n "$line" ] && echo "Bridge $line" >> /etc/tor/torrc
-    done < /run/macbox/bridges
-  fi
+phys_dev() { ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}'; }
+
+# Send all name lookups through the VPN interface, never the normal network.
+dns_via() {
+  dev="$1"; shift
+  resolvectl dns "$dev" "$@" 2>/dev/null || true
+  resolvectl domain "$dev" '~.' 2>/dev/null || true
+  resolvectl default-route "$dev" true 2>/dev/null || true
+  p="$(cat /run/macbox/phys 2>/dev/null)"
+  [ -n "$p" ] && resolvectl default-route "$p" false 2>/dev/null
+  resolvectl flush-caches 2>/dev/null || true
 }
 
 case "$MODE" in
   direct)
     reset
     sudo_on
-    systemctl stop tor@default 2>/dev/null || true
     say "mode=direct"
     ;;
-  tor)
+
+  vpn)
     reset
-    write_torrc
-    TORUID="$(id -u debian-tor)"
-    # Tor itself may connect out directly; everything else is forced through Tor.
-    iptables -t nat -A OUTPUT -m owner --uid-owner "$TORUID" -j RETURN
-    iptables -t nat -A OUTPUT -p udp --dport 53 -j REDIRECT --to-ports 9053
-    iptables -t nat -A OUTPUT -p tcp --dport 53 -j REDIRECT --to-ports 9053
-    iptables -t nat -A OUTPUT -o lo -j RETURN
-    iptables -t nat -A OUTPUT -p tcp --syn -j REDIRECT --to-ports 9040
+    chmod 600 /run/macbox/* 2>/dev/null || true
     base_rules
-    iptables -A OUTPUT -m owner --uid-owner "$TORUID" -j ACCEPT
+    # Kill switch: the only things allowed out on the normal network are the VPN servers.
+    if [ -f /run/macbox/vpn-endpoints ]; then
+      while read -r ip port proto; do
+        [ -n "$ip" ] || continue
+        case "$proto" in tcp*) p=tcp ;; *) p=udp ;; esac
+        iptables -A OUTPUT -d "$ip" -p "$p" --dport "$port" -j ACCEPT
+      done < /run/macbox/vpn-endpoints
+    fi
+    iptables -A OUTPUT -o tun+ -j ACCEPT
+    iptables -A OUTPUT -o wg+ -j ACCEPT
     lock_policies
     sudo_off
-    systemctl restart --no-block tor@default
-    # Stream Tor's progress to the Mac so MacBox can show "Connecting to Tor... 45%".
-    systemd-run --no-block --unit=macbox-torlog /bin/sh -c \
-      'while [ ! -e /dev/hvc0 ]; do sleep 1; done; exec journalctl -f -n 50 -o cat -u tor@default > /dev/hvc0' \
-      2>/dev/null || true
-    say "mode=tor bridges=$([ -s /run/macbox/bridges ] && echo yes || echo no)"
+    systemd-run --no-block --unit=macbox-vpn /bin/sh /run/macbox/policy.sh vpn-start 2>/dev/null || true
+    say "mode=vpn"
     ;;
+
+  vpn-start)
+    i=0
+    while [ ! -e /dev/hvc0 ] && [ "$i" -lt 30 ]; do i=$((i+1)); sleep 1; done
+    i=0
+    until [ -n "$(phys_dev)" ] || [ "$i" -ge 60 ]; do i=$((i+1)); sleep 1; done
+    phys_dev > /run/macbox/phys
+    TYPE="$(cat /run/macbox/vpn-type 2>/dev/null)"
+    case "$TYPE" in
+      openvpn)
+        command -v openvpn >/dev/null || { echo "MACBOX_VPN error=old-disk" > /dev/hvc0; exit 0; }
+        echo "MACBOX_VPN connecting kind=openvpn" > /dev/hvc0
+        exec openvpn --config /run/macbox/vpn.ovpn --script-security 2 \
+          --up "/bin/sh /run/macbox/policy.sh vpn-dns" --verb 3 --suppress-timestamps > /dev/hvc0 2>&1
+        ;;
+      wireguard)
+        command -v wg-quick >/dev/null || { echo "MACBOX_VPN error=old-disk" > /dev/hvc0; exit 0; }
+        echo "MACBOX_VPN connecting kind=wireguard" > /dev/hvc0
+        if ! wg-quick up /run/macbox/wg0.conf > /dev/hvc0 2>&1; then
+          echo "MACBOX_VPN error=wireguard-start" > /dev/hvc0; exit 0
+        fi
+        # shellcheck disable=SC2046
+        dns_via wg0 $(cat /run/macbox/vpn-dns 2>/dev/null)
+        state=""
+        while true; do
+          hs="$(wg show wg0 latest-handshakes 2>/dev/null | awk '{print $2; exit}')"
+          now="$(date +%s)"
+          if [ -n "$hs" ] && [ "$hs" -gt 0 ] && [ $((now - hs)) -lt 180 ]; then
+            [ "$state" = up ] || { echo "MACBOX_VPN connected" > /dev/hvc0; state=up; }
+          else
+            [ "$state" = down ] || { echo "MACBOX_VPN waiting" > /dev/hvc0; state=down; }
+          fi
+          sleep 5
+        done
+        ;;
+      *)
+        echo "MACBOX_VPN error=no-vpn" > /dev/hvc0
+        ;;
+    esac
+    ;;
+
+  vpn-dns)
+    # OpenVPN "up" hook. Use the DNS servers the VPN pushes, or safe public ones.
+    DEV="${dev:-$2}"
+    DNS=""
+    n=1
+    while :; do
+      eval "opt=\${foreign_option_$n:-}"
+      # shellcheck disable=SC2154
+      [ -n "$opt" ] || break
+      case "$opt" in "dhcp-option DNS "*) DNS="$DNS ${opt#dhcp-option DNS }" ;; esac
+      n=$((n+1))
+    done
+    [ -n "$DNS" ] || DNS="1.1.1.1 9.9.9.9"
+    # shellcheck disable=SC2086
+    dns_via "$DEV" $DNS
+    echo "MACBOX_VPN connected" > /dev/hvc0 2>/dev/null
+    exit 0
+    ;;
+
   *)
     reset
     base_rules

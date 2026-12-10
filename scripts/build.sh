@@ -11,6 +11,8 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp "$BIN" "$APP/Contents/MacOS/MacBox"
 cp Info.plist "$APP/Contents/Info.plist"
+mkdir -p "$APP/Contents/Resources"
+iconutil -c icns Resources/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 # Release builds pass the tag (e.g. MACBOX_VERSION=0.6.0) so the app knows its own version.
 if [ -n "${MACBOX_VERSION:-}" ]; then
   plutil -replace CFBundleShortVersionString -string "$MACBOX_VERSION" "$APP/Contents/Info.plist"

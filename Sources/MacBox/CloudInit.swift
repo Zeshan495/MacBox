@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Linux disk comes from GitHub already finished (desktop, Firefox, Tor, firewall, user "agent";
+/// The Linux disk comes from GitHub already finished (desktop, Firefox, VPN clients, firewall, user "agent";
 /// see image/ and scripts/bake-image.sh). The app only builds two tiny read-only disks:
 ///  - "cidata": used once, and only if the user picked extra apps to install on first start.
 ///  - "MACBOXCFG": attached on every start; tells the guest firewall which internet mode to enforce.
@@ -41,30 +41,23 @@ enum CloudInit {
                      output: Paths.seed(for: s.id))
     }
 
-    /// Tiny disk telling the guest which network mode to enforce. Rebuilt on every start.
+    /// Tiny disk telling the guest which network mode to enforce, plus the network policy and
+    /// (in VPN mode) the prepared VPN files. Rebuilt on every start.
     static func makeConfigDisk(for s: SandboxConfig) throws {
-        let allowed: Set<String> = ["off", "direct", "tor"]
-        let mode = allowed.contains(s.netMode) ? s.netMode : "off"
-        var files = ["mode": mode, "policy.sh": PolicyScript.text]
-        let bridges = cleanBridges(s.torBridges ?? "")
-        if !bridges.isEmpty { files["bridges"] = bridges + "\n" }
+        let allowed: Set<String> = ["off", "direct", "vpn"]
+        var mode = allowed.contains(s.netMode) ? s.netMode : "off"
+        var files = ["policy.sh": PolicyScript.text]
+        if mode == "vpn" {
+            guard let profile = VPNProfile.load(for: s.id) else {
+                throw VPN.Problem("This box is set to use a VPN, but no VPN is set up. Use ⋯ → VPN settings… first.")
+            }
+            let prepared = try VPN.prepare(profile)
+            files.merge(prepared.files) { _, new in new }
+        } else if mode != "direct" {
+            mode = "off"
+        }
+        files["mode"] = mode
         try buildISO(volume: "MACBOXCFG", files: files, output: Paths.config(forDisk: s.id))
-    }
-
-    /// Keeps only well-formed bridge lines ("obfs4 IP:PORT FINGERPRINT cert=... iat-mode=0" or a
-    /// plain "IP:PORT FINGERPRINT"), so nothing else can be injected into Tor's settings.
-    static func cleanBridges(_ text: String) -> String {
-        let allowed = CharacterSet(charactersIn:
-            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .:=+/_-[]")
-        return text.split(whereSeparator: \.isNewline).compactMap { raw -> String? in
-            var line = raw.trimmingCharacters(in: .whitespaces)
-            if line.lowercased().hasPrefix("bridge ") { line = String(line.dropFirst(7)) }
-            guard !line.isEmpty,
-                  line.unicodeScalars.allSatisfy({ allowed.contains($0) }),
-                  line.hasPrefix("obfs4 ") || line.first?.isNumber == true || line.first == "["
-            else { return nil }
-            return line
-        }.joined(separator: "\n")
     }
 
     /// Builds a small read-only ISO with the given volume label and files.

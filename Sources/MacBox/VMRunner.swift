@@ -23,9 +23,9 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
     /// True if the guest reported that installing the apps failed (usually no internet).
     @Published private(set) var setupFailed = false
     @Published private(set) var startedAt: Date?
-    /// Tor bootstrap progress (0...100) reported by the box, and the latest Tor warning.
-    @Published private(set) var torProgress: Int?
-    @Published private(set) var torWarning: String?
+    enum VPNStatus: Equatable { case connecting, connected, problem(String) }
+    /// VPN state reported by the box (nil when the box is not using a VPN).
+    @Published private(set) var vpnStatus: VPNStatus?
     /// 0...1 while apps are being installed; nil until the guest reports how many packages there are.
     @Published private(set) var setupProgress: Double?
     private var pkgTotal = 0
@@ -47,8 +47,7 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
         setupComplete = false
         setupFailed = false
         startedAt = nil
-        torProgress = nil
-        torWarning = nil
+        vpnStatus = nil
         setupProgress = nil
         pkgTotal = 0; pkgUnpacked = 0; pkgConfigured = 0; pkgFetched = 0
         sandboxID = s.id
@@ -280,7 +279,7 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
     private func appendConsole(_ text: String) {
         consoleLog.append(text)
         trackSetup(text)
-        trackTor(text)
+        trackVPN(text)
         if !setupComplete, consoleLog.contains("MACBOX_SETUP_COMPLETE") { setupComplete = true }
         if !setupFailed, text.contains("MACBOX_SETUP_FAILED") { setupFailed = true }
         if consoleLog.count > 200_000 { consoleLog = String(consoleLog.suffix(150_000)) }
@@ -310,19 +309,25 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
         }
     }
 
-    private func trackTor(_ text: String) {
-        guard let re = try? NSRegularExpression(pattern: #"Bootstrapped (\d+)%"#) else { return }
-        let ns = text as NSString
-        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            if let n = Int(ns.substring(with: m.range(at: 1))) {
-                torProgress = max(torProgress ?? 0, n)
-                if n == 100 { torWarning = nil }
-            }
-        }
-        if torProgress != 100 {
-            for line in text.split(whereSeparator: \.isNewline) where line.contains("[warn]") {
-                torWarning = String(line.split(separator: "]", maxSplits: 1).last ?? Substring(line))
-                    .trimmingCharacters(in: .whitespaces)
+    /// Reads what the box reports about its VPN (OpenVPN's own messages, or MacBox markers).
+    private func trackVPN(_ text: String) {
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = String(raw)
+            if line.contains("MACBOX_VPN connecting") {
+                if vpnStatus == nil { vpnStatus = .connecting }
+            } else if line.contains("MACBOX_VPN connected") || line.contains("Initialization Sequence Completed") {
+                vpnStatus = .connected
+            } else if line.contains("MACBOX_VPN waiting"), vpnStatus == .connected {
+                vpnStatus = .problem("The VPN server stopped answering. Your box has no internet until it reconnects (kill switch).")
+            } else if line.contains("AUTH_FAILED") {
+                vpnStatus = .problem("The VPN rejected the username or password. Check them in ⋯ → VPN settings…")
+            } else if line.contains("MACBOX_VPN error=old-disk") {
+                vpnStatus = .problem("This box was made from an older Linux disk without VPN support. Download the new Linux disk (sidebar) and create a new box.")
+            } else if line.contains("MACBOX_VPN error=") {
+                vpnStatus = .problem("The VPN could not start. Check the VPN file in ⋯ → VPN settings…")
+            } else if vpnStatus != .connected,
+                      line.contains("TLS Error") || line.contains("Connection timed out") || line.contains("Connection refused") {
+                vpnStatus = .problem("Can't reach the VPN server. It may be down, or your network may block VPNs. Try another server file.")
             }
         }
     }

@@ -19,22 +19,21 @@ struct SandboxConfig: Codable, Identifiable, Hashable {
     var apps: [String]? = nil
     /// Set once first-time setup has finished.
     var setupDone: Bool? = nil
-    /// When the internet is on: send ALL traffic through the Tor network.
-    var torMode: Bool? = nil
-    /// Optional Tor bridge lines (from bridges.torproject.org) for networks that block Tor.
-    var torBridges: String? = nil
+    /// When the internet is on: send ALL traffic through the box's VPN (see VPNProfile),
+    /// with a kill switch so nothing leaks if the VPN drops.
+    var useVPN: Bool? = nil
     /// Opt-in: share copy and paste between the Mac and this box (off by default).
     var clipboard: Bool? = nil
     var createdAt = Date()
 
     var hasSharedFolder: Bool { !projectPath.isEmpty }
 
-    /// What the guest firewall should do: "off" (no network card), "direct", or "tor".
+    /// What the guest firewall should do: "off" (no network card), "direct", or "vpn".
     /// First-time setup always uses "direct" so apps can be downloaded.
     var netMode: String {
         if setupDone != true { return "direct" }
         if !networkEnabled { return "off" }
-        return torMode == true ? "tor" : "direct"
+        return useVPN == true ? "vpn" : "direct"
     }
 }
 
@@ -45,10 +44,10 @@ struct AppChoice: Identifiable {
     let packages: [String]
 }
 
-/// Always built into the Linux disk: XFCE desktop, Firefox, Tor, terminal, text editor,
+/// Always built into the Linux disk: XFCE desktop, Firefox, VPN clients, terminal, text editor,
 /// Git, Python and Node. These are optional extras, downloaded on the box's first start.
 enum AppCatalog {
-    static let included = "Desktop, Firefox, Tor, terminal, text editor, Git, Python and Node"
+    static let included = "Desktop, Firefox, VPN support (OpenVPN and WireGuard), terminal, text editor, Git, Python and Node"
     static let all: [AppChoice] = [
         AppChoice(id: "chromium", title: "Chromium browser", detail: "A second web browser", packages: ["chromium"]),
         AppChoice(id: "office", title: "Office (LibreOffice)", detail: "Documents, spreadsheets, slides. Large download.",
@@ -101,6 +100,7 @@ enum Paths {
     static func disk(for id: UUID) -> URL { dir(for: id).appendingPathComponent("disk.img") }
     static func efiVars(for id: UUID) -> URL { dir(for: id).appendingPathComponent("efi.vars") }
     static func config(forDisk id: UUID) -> URL { dir(for: id).appendingPathComponent("cfg.iso") }
+    static func vpn(for id: UUID) -> URL { dir(for: id).appendingPathComponent("vpn.json") }
     static func seed(for id: UUID) -> URL { dir(for: id).appendingPathComponent("seed.iso") }
     static func audit(for id: UUID) -> URL { dir(for: id).appendingPathComponent("audit.jsonl") }
 }

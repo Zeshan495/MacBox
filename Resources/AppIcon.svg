@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5b8cff"/>
+      <stop offset="1" stop-color="#3b3fd8"/>
+    </linearGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd58a"/>
+      <stop offset="1" stop-color="#ffc062"/>
+    </linearGradient>
+    <linearGradient id="left" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6a23c"/>
+      <stop offset="1" stop-color="#e88a24"/>
+    </linearGradient>
+    <linearGradient id="right" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e0852a"/>
+      <stop offset="1" stop-color="#c96d17"/>
+    </linearGradient>
+    <linearGradient id="shield" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset="1" stop-color="#059669"/>
+    </linearGradient>
+    <filter id="drop" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity="0.28"/>
+    </filter>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#1e1b4b" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- macOS-style rounded square, inside the standard 824px icon grid -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)" filter="url(#drop)"/>
+  <rect x="100" y="100" width="824" height="412" rx="186" fill="#fff" opacity="0.07"/>
+
+  <!-- Sticker: the whole box has a thick white outline, like a die-cut sticker -->
+  <g filter="url(#soft)" stroke="#fff" stroke-width="34" stroke-linejoin="round">
+    <path d="M512 262 L752 378 L752 640 L512 772 L272 640 L272 378 Z" fill="#fff"/>
+  </g>
+  <!-- Box faces -->
+  <path d="M512 274 L738 383 L512 492 L286 383 Z" fill="url(#top)"/>
+  <path d="M286 383 L512 492 L512 758 L286 634 Z" fill="url(#left)"/>
+  <path d="M738 383 L512 492 L512 758 L738 634 Z" fill="url(#right)"/>
+  <!-- Tape strip on the lid -->
+  <path d="M455 301 L681 410 L625 437 L399 328 Z" fill="#fff3d6" opacity="0.9"/>
+  <!-- Face edges -->
+  <path d="M512 492 L512 758 M286 383 L512 492 L738 383" fill="none" stroke="#b45f12" stroke-width="6" stroke-linejoin="round" opacity="0.35"/>
+
+  <!-- Shield sticker on the front-left face -->
+  <g transform="translate(399 560) rotate(-8)">
+    <path d="M0 -112 C40 -90 78 -84 108 -86 L108 4 C108 70 56 106 0 128 C-56 106 -108 70 -108 4 L-108 -86 C-78 -84 -40 -90 0 -112 Z"
+          fill="#fff" stroke="#fff" stroke-width="22" stroke-linejoin="round"/>
+    <path d="M0 -112 C40 -90 78 -84 108 -86 L108 4 C108 70 56 106 0 128 C-56 106 -108 70 -108 4 L-108 -86 C-78 -84 -40 -90 0 -112 Z"
+          fill="url(#shield)"/>
+    <path d="M-44 4 L-10 38 L52 -30" fill="none" stroke="#fff" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Little sparkle -->
+  <path d="M748 236 l12 30 30 12 -30 12 -12 30 -12 -30 -30 -12 30 -12 Z" fill="#fff" opacity="0.95"/>
+</svg>

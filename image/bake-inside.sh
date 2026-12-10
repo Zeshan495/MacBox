@@ -12,7 +12,7 @@ PACKAGES=(
   # copy and paste with the Mac (only active when the user allows it for a box)
   spice-vdagent
   # network + privacy
-  ca-certificates tor obfs4proxy iptables systemd-resolved
+  ca-certificates openvpn wireguard-tools iptables systemd-resolved
   # tools for AI coding agents
   sudo git curl python3 python3-pip python3-venv nodejs npm
 )
@@ -47,7 +47,7 @@ chmod 0755 /usr/local/sbin/macbox-net
 rm -f /etc/network/interfaces.d/50-cloud-init /etc/netplan/*.yaml 2>/dev/null || true
 systemctl disable networking.service 2>/dev/null || true
 systemctl enable systemd-networkd systemd-resolved lightdm macbox-net
-systemctl disable tor tor@default 2>/dev/null || true
+systemctl disable openvpn 2>/dev/null || true
 systemctl set-default graphical.target
 
 echo macbox > /etc/hostname

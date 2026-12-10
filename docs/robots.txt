@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://zeshan495.github.io/MacBox/sitemap.xml
