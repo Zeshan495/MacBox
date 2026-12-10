@@ -1,0 +1,7 @@
+SocksPort 9050
+TransPort 127.0.0.1:9040
+DNSPort 127.0.0.1:5353
+AutomapHostsOnResolve 1
+VirtualAddrNetworkIPv4 10.192.0.0/10
+ClientOnly 1
+Log notice syslog

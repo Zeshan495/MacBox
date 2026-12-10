@@ -11,9 +11,9 @@ A small macOS app that runs a Linux VM (Apple Virtualization.framework) with acc
 curl -fsSL https://raw.githubusercontent.com/Zeshan495/MacBox/main/install.sh | MACBOX_REPO=Zeshan495/MacBox bash
 ```
 Installs MacBox and opens it. Then, with no Terminal needed:
-1. **Get started** downloads the ready-made Linux disk (about 500 MB, once).
+1. **Get started** downloads a finished Linux desktop disk (about 1 GB, once) from GitHub, with a progress bar.
 2. **Create a safe box**: tick the apps you want (browser, office, email, video, developer tools), choose whether to share a folder (default: nothing) and whether the internet is allowed, then **Create**.
-3. **Set up and start**: the first start installs a full desktop and your apps (5 to 15 minutes), then restarts by itself into the desktop.
+3. **Turn on**: the desktop appears in about a minute. Firefox, Tor, a terminal, Git, Python and Node are already installed. Optional extras (LibreOffice, VLC, Thunderbird, Chromium) download once on the first start.
 4. Later: **Turn on / Turn off**. Use the ⋯ menu to cut off the internet, change the shared folder, or erase the box and start fresh.
 
 The most secure setup is: no shared folder and internet off after setup. Nothing in the box can see your Mac's files, passwords or accounts.
@@ -25,6 +25,9 @@ Choose per box (and change any time from the ⋯ menu while the box is off):
 - **Through Tor**: Tor runs inside the box and a firewall forces every connection through it (TCP via Tor, DNS via Tor, everything else including IPv6 and UDP blocked). The `agent` user has no administrator rights in this mode, so apps cannot switch the firewall off. The firewall mode is read at every boot from a tiny read-only disk, and if that disk is missing the box fails closed (no network).
 
 Tor hides your location from websites; it is not a full anonymity guarantee. A normal browser like Firefox ESR is easier to fingerprint than Tor Browser, and logging in to personal accounts identifies you. Your internet provider can see that you use Tor.
+
+## How the Linux disk is built
+GitHub Actions builds the disk on native ARM and Intel Linux machines (`scripts/bake-image.sh`, `image/`): it takes the official Debian 12 cloud image, installs the XFCE desktop, Firefox, Tor and developer tools, removes the SSH server, adds the MacBox firewall service, then compresses it. Your Mac downloads the finished disk once; every box is an instant copy-on-write clone of it.
 
 ## Install from GitHub
 Once a release is published (see "Publishing" below):

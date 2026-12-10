@@ -52,7 +52,7 @@ final class SandboxStore: ObservableObject {
         try? FileManager.default.removeItem(at: Paths.efiVars(for: s.id))
         try? FileManager.default.removeItem(at: Paths.seed(for: s.id))
         if let i = sandboxes.firstIndex(where: { $0.id == s.id }) {
-            sandboxes[i].setupDone = nil   // first-time setup runs again on the fresh disk
+            sandboxes[i].setupDone = (sandboxes[i].apps ?? []).isEmpty ? true : nil   // extras install again on the fresh disk
             try? save(sandboxes[i])
         }
         AuditLogger.log(s.id, "sandbox.reset", "guest disk and EFI vars deleted")

@@ -27,5 +27,5 @@ xattr -dr com.apple.quarantine /Applications/MacBox.app || true
 echo "Installed to /Applications/MacBox.app"
 
 echo
-echo "Done. Opening MacBox. It will download its Linux disk the first time (about 500 MB)."
+echo "Done. Opening MacBox. It will download its ready-made Linux desktop the first time (about 1 GB)."
 open /Applications/MacBox.app

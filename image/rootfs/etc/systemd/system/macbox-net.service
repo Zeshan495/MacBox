@@ -1,0 +1,14 @@
+[Unit]
+Description=MacBox network policy
+DefaultDependencies=no
+After=local-fs.target systemd-udevd.service
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/macbox-net
+
+[Install]
+WantedBy=sysinit.target

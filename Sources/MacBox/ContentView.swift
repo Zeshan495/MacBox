@@ -57,7 +57,7 @@ struct GetReadyView: View {
             case .idle:
                 Button("Get started") { Task { await installer.install() } }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                Text("One-time download, about 500 MB.").font(.caption).foregroundStyle(.secondary)
+                Text("One-time download of a ready-made Linux desktop, about 1 GB. After that, new boxes open in about a minute.").font(.caption).foregroundStyle(.secondary)
             case .downloading(let f):
                 ProgressView(value: f) { Text("Downloading… \(Int(f * 100))%") }.frame(width: 320)
             case .verifying:
@@ -162,7 +162,11 @@ struct CreateSandboxView: View {
 
                 TextField("Name", text: $name).textFieldStyle(.roundedBorder)
 
-                section("1. What do you want inside?") {
+                section("1. Apps") {
+                    Label("Included: \(AppCatalog.included).", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green).font(.callout)
+                    Text("Optional extras (downloaded the first time the box starts):")
+                        .font(.caption).foregroundStyle(.secondary)
                     ForEach(AppCatalog.all) { app in
                         Toggle(isOn: Binding(
                             get: { chosenApps.contains(app.id) },
@@ -256,6 +260,8 @@ struct CreateSandboxView: View {
         s.torMode = internet == .tor
         s.baseImage = Paths.baseImage.path
         s.apps = AppCatalog.all.map(\.id).filter { chosenApps.contains($0) }
+        // No extras: the disk is already finished, so the box is ready on its very first start.
+        s.setupDone = (s.apps ?? []).isEmpty ? true : nil
         switch power {
         case .light:
             s.cpus = min(2, cores); s.memoryGB = 2
@@ -388,7 +394,7 @@ struct SandboxDetailView: View {
             } else if runner.state == .running && firstRun {
                 VStack(alignment: .leading, spacing: 6) {
                     if let p = runner.setupProgress {
-                        ProgressView(value: p) { Text("Downloading and installing your apps… \(Int(p * 100))%").font(.callout.bold()) }
+                        ProgressView(value: p) { Text("Installing your extra apps… \(Int(p * 100))%").font(.callout.bold()) }
                     } else {
                         ProgressView { Text("Downloading and preparing… (the percentage appears soon)").font(.callout.bold()) }
                     }
@@ -398,7 +404,7 @@ struct SandboxDetailView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    Text("This takes 5 to 15 minutes the first time (longer on slow internet). The box restarts by itself when done. Please keep MacBox open.")
+                    Text("This only happens once, for the extra apps you picked. The box restarts by itself when done. Please keep MacBox open.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)
@@ -411,7 +417,7 @@ struct SandboxDetailView: View {
                     VStack(spacing: 10) {
                         Image(systemName: "power").font(.largeTitle).foregroundStyle(.secondary)
                         Text("This box is off.").foregroundStyle(.secondary)
-                        Text(firstRun ? "Click \"Set up and start\" to begin." : "Click \"Turn on\" to start it.")
+                        Text(firstRun ? "Click \"Set up and start\" to begin." : "Click \"Turn on\". The desktop appears in about a minute.")
                             .font(.caption).foregroundStyle(.secondary)
                         if let e = runner.lastError ?? errorText {
                             Text(e).foregroundStyle(.red).multilineTextAlignment(.center).padding(.horizontal, 40)

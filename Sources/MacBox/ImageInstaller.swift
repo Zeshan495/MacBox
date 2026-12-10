@@ -49,6 +49,11 @@ final class ImageInstaller: NSObject, ObservableObject, URLSessionDownloadDelega
             try await Task.detached { try Self.gunzip(downloaded, to: partial) }.value
             try? fm.removeItem(at: Paths.baseImage)
             try fm.moveItem(at: partial, to: Paths.baseImage)
+            // Older disks from previous versions are no longer used.
+            for old in (try? fm.contentsOfDirectory(at: Paths.images, includingPropertiesForKeys: nil)) ?? []
+            where old.lastPathComponent.hasPrefix("linux-base") && old.lastPathComponent != Paths.baseImage.lastPathComponent {
+                try? fm.removeItem(at: old)
+            }
             phase = .done
         } catch {
             phase = .failed(error.localizedDescription)
@@ -84,6 +89,8 @@ final class ImageInstaller: NSObject, ObservableObject, URLSessionDownloadDelega
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Unpacks while skipping runs of zeros, so the disk file stays sparse: a 6 GB disk takes
+    /// only the space it really uses on your Mac.
     nonisolated private static func gunzip(_ source: URL, to destination: URL) throws {
         FileManager.default.createFile(atPath: destination.path, contents: nil)
         let out = try FileHandle(forWritingTo: destination)
@@ -91,8 +98,21 @@ final class ImageInstaller: NSObject, ObservableObject, URLSessionDownloadDelega
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/gunzip")
         p.arguments = ["-c", source.path]
-        p.standardOutput = out
+        let pipe = Pipe()
+        p.standardOutput = pipe
         try p.run()
+        let reader = pipe.fileHandleForReading
+        var offset: UInt64 = 0
+        while true {
+            guard let chunk = try reader.read(upToCount: 1 << 20), !chunk.isEmpty else { break }
+            let allZero = chunk.withUnsafeBytes { raw in raw.allSatisfy { $0 == 0 } }
+            if !allZero {
+                try out.seek(toOffset: offset)
+                try out.write(contentsOf: chunk)
+            }
+            offset += UInt64(chunk.count)
+        }
+        try out.truncate(atOffset: offset)
         p.waitUntilExit()
         guard p.terminationStatus == 0 else {
             throw FolderPolicy.Violation(message: "Could not unpack the Linux image.")

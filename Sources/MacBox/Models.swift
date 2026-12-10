@@ -41,17 +41,20 @@ struct AppChoice: Identifiable {
     let packages: [String]
 }
 
+/// Always built into the Linux disk: XFCE desktop, Firefox, Tor, terminal, text editor,
+/// Git, Python and Node. These are optional extras, downloaded on the box's first start.
 enum AppCatalog {
+    static let included = "Desktop, Firefox, Tor, terminal, text editor, Git, Python and Node"
     static let all: [AppChoice] = [
-        AppChoice(id: "firefox", title: "Web browser (Firefox)", detail: "Browse the web safely inside the box", packages: ["firefox-esr"]),
-        AppChoice(id: "chromium", title: "Web browser (Chromium)", detail: "A second browser", packages: ["chromium"]),
-        AppChoice(id: "office", title: "Office (LibreOffice)", detail: "Documents, spreadsheets, slides (large download)", packages: ["libreoffice"]),
+        AppChoice(id: "chromium", title: "Chromium browser", detail: "A second web browser", packages: ["chromium"]),
+        AppChoice(id: "office", title: "Office (LibreOffice)", detail: "Documents, spreadsheets, slides. Large download.",
+                  packages: ["libreoffice-writer", "libreoffice-calc", "libreoffice-impress", "libreoffice-gtk3"]),
         AppChoice(id: "media", title: "Video player (VLC)", detail: "Play videos and music", packages: ["vlc"]),
-        AppChoice(id: "mail", title: "Email (Thunderbird)", detail: "Read email in the box", packages: ["thunderbird"]),
-        AppChoice(id: "dev", title: "Developer tools", detail: "Git, Python, Node and build tools for AI coding agents",
-                  packages: ["git", "curl", "python3", "python3-pip", "python3-venv", "nodejs", "npm", "build-essential"]),
+        AppChoice(id: "mail", title: "Email (Thunderbird)", detail: "Read email inside the box", packages: ["thunderbird"]),
+        AppChoice(id: "build", title: "Compilers (build-essential)", detail: "For coding agents that build native code",
+                  packages: ["build-essential"]),
     ]
-    static let defaultIDs = ["firefox"]
+    static let defaultIDs: [String] = []
 }
 
 enum AppConfig {
@@ -62,6 +65,8 @@ enum AppConfig {
     #else
     static let imageName = "linux-amd64"
     #endif
+    /// Bump when the disk layout changes so the app fetches the new disk.
+    static let imageVersion = 2
     static var imageBase: String { "https://github.com/\(repo)/releases/latest/download" }
 }
 
@@ -80,7 +85,7 @@ enum Paths {
     static var sandboxes: URL { root.appendingPathComponent("sandboxes", isDirectory: true) }
     static var images: URL { root.appendingPathComponent("images", isDirectory: true) }
 
-    static var baseImage: URL { images.appendingPathComponent("linux-base.img") }
+    static var baseImage: URL { images.appendingPathComponent("linux-base-v\(AppConfig.imageVersion).img") }
 
     static func dir(for id: UUID) -> URL {
         sandboxes.appendingPathComponent(id.uuidString, isDirectory: true)
