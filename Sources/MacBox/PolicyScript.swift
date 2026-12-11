@@ -101,6 +101,17 @@ apply_display() {
 }
 apply_display
 
+# Mac keyboard: the Command key works like Ctrl inside the box, so Cmd+C / Cmd+V / Cmd+Z /
+# Cmd+A / Cmd+F ... behave like on a Mac. The real Control key still works as Control.
+mkdir -p /etc/X11/xorg.conf.d
+cat > /etc/X11/xorg.conf.d/90-macbox-keyboard.conf <<'XKB'
+Section "InputClass"
+    Identifier "MacBox Mac keyboard"
+    MatchIsKeyboard "on"
+    Option "XkbOptions" "altwin:ctrl_win"
+EndSection
+XKB
+
 case "$MODE" in
   direct)
     reset

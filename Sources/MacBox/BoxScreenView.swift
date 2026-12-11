@@ -1,15 +1,22 @@
 import AppKit
 import Virtualization
 
-/// The box's screen. Adds Mac-style paste: Cmd+V types your Mac's clipboard text into the box,
-/// as if you typed it on the keyboard. It works in every Linux app (including the Terminal),
-/// needs nothing installed in the box, and is one-way: the box never gets to read your
-/// clipboard, it only receives what you paste, when you press Cmd+V.
+/// The box's screen. Inside the box, Cmd works like Ctrl (Cmd+C, Cmd+V, Cmd+Z ... like on a Mac).
+/// Cmd+V pastes what you copied most recently:
+///  - something you just copied on your Mac: typed into the box, key by key (one-way, the box
+///    never reads your clipboard), unless two-way copy and paste is on, which handles it itself;
+///  - otherwise: passed to Linux as a normal paste of what you copied inside the box.
+/// Option+Cmd+V always types the Mac clipboard.
 final class BoxScreenView: VZVirtualMachineView {
     static let typeClipboardNotification = Notification.Name("MacBoxTypeClipboard")
     static let toggleFullScreenNotification = Notification.Name("MacBoxToggleFullScreen")
     /// Longer clipboards are cut, so a huge accidental paste can't type for minutes.
     static let maxCharacters = 20_000
+
+    /// Two-way copy and paste is on for this box (Linux and the Mac share the clipboard).
+    var sharesClipboard = false
+    /// The Mac clipboard version that was last pasted into a box (-1: none yet).
+    private static var lastTypedChangeCount = -1
 
     private var typing: Task<Void, Never>?
     private var observer: NSObjectProtocol?
@@ -33,9 +40,23 @@ final class BoxScreenView: VZVirtualMachineView {
     }
 
     private func isPaste(_ event: NSEvent) -> Bool {
-        event.type == .keyDown
-            && event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        return event.type == .keyDown && (flags == .command || flags == [.command, .option])
             && event.charactersIgnoringModifiers?.lowercased() == "v"
+    }
+
+    /// Decides what Cmd+V does. Returns true if MacBox handled it (typed the Mac clipboard);
+    /// false means: pass it to Linux as a normal paste.
+    func handlePaste(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags.contains(.option) { typeClipboard(); return true }          // always the Mac clipboard
+        if sharesClipboard { return false }                                   // Linux has the Mac clipboard already
+        let current = NSPasteboard.general.changeCount
+        if current != Self.lastTypedChangeCount, NSPasteboard.general.string(forType: .string) != nil {
+            typeClipboard()                                                   // new copy on the Mac: paste that
+            return true
+        }
+        return false                                                          // paste what was copied in the box
     }
 
     /// Ctrl+Cmd+F: leave or enter full screen (the usual Mac shortcut).
@@ -50,7 +71,7 @@ final class BoxScreenView: VZVirtualMachineView {
             NotificationCenter.default.post(name: Self.toggleFullScreenNotification, object: virtualMachine)
             return true
         }
-        if isPaste(event) { typeClipboard(); return true }
+        if isPaste(event), handlePaste(event) { return true }
         return super.performKeyEquivalent(with: event)
     }
 
@@ -59,7 +80,7 @@ final class BoxScreenView: VZVirtualMachineView {
             NotificationCenter.default.post(name: Self.toggleFullScreenNotification, object: virtualMachine)
             return
         }
-        if isPaste(event) { typeClipboard(); return }
+        if isPaste(event), handlePaste(event) { return }
         super.keyDown(with: event)
     }
 
@@ -70,9 +91,12 @@ final class BoxScreenView: VZVirtualMachineView {
         }
         text = text.replacingOccurrences(of: "\r\n", with: "\n")
         if text.count > Self.maxCharacters { text = String(text.prefix(Self.maxCharacters)) }
+        Self.lastTypedChangeCount = NSPasteboard.general.changeCount
         window?.makeFirstResponder(self)
-        // The user is still holding Cmd: release it in the box first, so letters arrive plain.
+        // The user is still holding Cmd (and maybe Option): release them in the box first,
+        // so letters arrive plain.
         sendFlags([], keyCode: 55)
+        sendFlags([], keyCode: 58)
 
         let toType = text
         typing = Task { @MainActor [weak self] in

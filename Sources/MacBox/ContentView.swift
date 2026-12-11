@@ -45,6 +45,7 @@ struct ContentView: View {
             }
             .onAppear { if selection == nil { selection = store.sandboxes.first?.id } }
             .task { await updater.check() }
+            .onAppear { KeyShortcuts.install() }
             .onChange(of: ui.immersive) { on in withAnimation { columns = on ? .detailOnly : .all } }
             .toolbar(ui.immersive ? .hidden : .visible, for: .windowToolbar)
         }
@@ -416,6 +417,7 @@ struct SandboxDetailView: View {
     @State private var vpnDraft: VPNProfile?
     @EnvironmentObject var ui: UIState
     @State private var showFullScreenHint = false
+    @State private var exitHover = false
 
     private var idle: Bool { (runner.state == .stopped || runner.state == .error) && runner.virtualMachine == nil }
     private var firstRun: Bool { sandbox.baseImage != nil && sandbox.setupDone != true }
@@ -429,8 +431,9 @@ struct SandboxDetailView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: BoxScreenView.toggleFullScreenNotification)) { note in
-            guard (note.object as AnyObject?) === runner.virtualMachine else { return }
-            ui.immersive ? exitFullScreen() : enterFullScreen()
+            // nil = sent by the app-wide shortcut, meaning "the box on screen now".
+            guard note.object == nil || (note.object as AnyObject?) === runner.virtualMachine else { return }
+            if ui.immersive { exitFullScreen() } else if runner.state == .running { enterFullScreen() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
             if ui.immersive { ui.immersive = false }
@@ -459,10 +462,10 @@ struct SandboxDetailView: View {
     private func immersiveScreen(_ vm: VZVirtualMachine) -> some View {
         // The box's screen starts below any Mac bar, so nothing at the top of the box is covered.
         ZStack {
-            VMDisplay(virtualMachine: vm)
+            VMDisplay(virtualMachine: vm, sharesClipboard: sandbox.clipboard == true)
             VStack {
                 if showFullScreenHint {
-                    Text("Press Ctrl+Cmd+F to leave full screen · Cmd+V pastes from your Mac")
+                    Text("Leave full screen: Ctrl+Cmd+F or the button at the bottom right · Cmd+C / Cmd+V copy and paste like on a Mac")
                         .font(.callout.weight(.medium))
                         .padding(.horizontal, 16).padding(.vertical, 10)
                         .background(.ultraThinMaterial, in: Capsule())
@@ -471,12 +474,23 @@ struct SandboxDetailView: View {
                         .allowsHitTesting(false)
                 }
                 Spacer()
-                if sandbox.netMode == "vpn", runner.vpnStatus != .connected {
-                    HStack {
+                HStack(alignment: .bottom) {
+                    if sandbox.netMode == "vpn", runner.vpnStatus != .connected {
                         vpnBanner.frame(maxWidth: 520).clipShape(RoundedRectangle(cornerRadius: 10))
-                        Spacer()
-                    }.padding(16)
-                }
+                    }
+                    Spacer()
+                    // Always-available way out, no keyboard needed.
+                    Button { exitFullScreen() } label: {
+                        Label("Exit full screen", systemImage: "arrow.down.right.and.arrow.up.left")
+                            .font(.callout.weight(.medium))
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(exitHover ? 1 : 0.45)
+                    .onHover { exitHover = $0 }
+                    .help("Exit full screen (Ctrl+Cmd+F)")
+                }.padding(16)
             }
         }
         .background(Color.black)
@@ -538,7 +552,7 @@ struct SandboxDetailView: View {
                 Button {
                     NotificationCenter.default.post(name: BoxScreenView.typeClipboardNotification, object: runner.virtualMachine)
                 } label: { Label("Paste", systemImage: "doc.on.clipboard") }
-                .help("Types your Mac's clipboard into the box (same as Cmd+V on the box screen)")
+                .help("Types your Mac's clipboard into the box (Option+Cmd+V)")
                 .disabled(runner.state != .running)
                 Button { enterFullScreen() } label: {
                     Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right")
@@ -636,7 +650,7 @@ struct SandboxDetailView: View {
             }
             ZStack {
                 if let vm = runner.virtualMachine {
-                    VMDisplay(virtualMachine: vm)
+                    VMDisplay(virtualMachine: vm, sharesClipboard: sandbox.clipboard == true)
                 } else {
                     VStack(spacing: 10) {
                         Image(systemName: "power").font(.largeTitle).foregroundStyle(.secondary)
@@ -838,9 +852,11 @@ struct AuditView: View {
 
 struct VMDisplay: NSViewRepresentable {
     let virtualMachine: VZVirtualMachine
+    var sharesClipboard = false
 
     func makeNSView(context: Context) -> BoxScreenView {
         let v = BoxScreenView()
+        v.sharesClipboard = sharesClipboard
         v.virtualMachine = virtualMachine
         v.capturesSystemKeys = true
         if #available(macOS 14.0, *) { v.automaticallyReconfiguresDisplay = true }
@@ -849,6 +865,7 @@ struct VMDisplay: NSViewRepresentable {
     }
 
     func updateNSView(_ v: BoxScreenView, context: Context) {
+        v.sharesClipboard = sharesClipboard
         if v.virtualMachine !== virtualMachine { v.virtualMachine = virtualMachine }
     }
 }
