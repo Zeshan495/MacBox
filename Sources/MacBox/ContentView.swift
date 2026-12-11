@@ -19,11 +19,22 @@ struct ContentView: View {
         } else {
             NavigationSplitView(columnVisibility: $columns) {
                 List(selection: $selection) {
-                    ForEach(store.sandboxes) { s in
-                        SidebarRow(sandbox: s, runner: store.runner(for: s.id)).tag(s.id)
+                    Section("Safe boxes") {
+                        ForEach(store.sandboxes) { s in
+                            SidebarRow(sandbox: s, runner: store.runner(for: s.id)).tag(s.id)
+                        }
                     }
                 }
-                .navigationTitle("My safe boxes")
+                .listStyle(.sidebar)
+                .navigationTitle("MacBox")
+                .navigationSplitViewColumnWidth(min: 230, ideal: 260)
+                .safeAreaInset(edge: .top) {
+                    Button { showingCreate = true } label: {
+                        Label("New safe box", systemImage: "plus").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 4)
+                }
                 .safeAreaInset(edge: .bottom) {
                     UpdateFooter(updater: updater, installer: installer,
                                  anyRunning: { store.sandboxes.contains { let st = store.runner(for: $0.id).state; return st != .stopped && st != .error } })
@@ -63,15 +74,15 @@ struct UpdateFooter: View {
     @State private var mustStopBoxes = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Divider()
+        VStack(alignment: .leading, spacing: 8) {
             switch updater.state {
             case .available(let v):
-                Label("MacBox \(v) is available", systemImage: "arrow.down.circle.fill")
-                    .font(.callout.bold()).foregroundStyle(.tint)
-                Button("Update now") {
-                    if anyRunning() { mustStopBoxes = true } else { Task { await updater.installApp() } }
-                }.buttonStyle(.borderedProminent)
+                Notice(kind: .info, icon: "arrow.down.circle.fill", title: "MacBox \(v) is available") {
+                    Button("Update now") {
+                        if anyRunning() { mustStopBoxes = true } else { Task { await updater.installApp() } }
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.small).padding(.top, 2)
+                }
                 if mustStopBoxes { Text("Turn off your boxes first, then click Update now.").font(.caption).foregroundStyle(.orange) }
             case .installing:
                 ProgressView("Updating… MacBox will reopen").font(.caption)
@@ -109,10 +120,14 @@ struct UpdateFooter: View {
                 }.font(.caption)
             }
 
-            Text("MacBox \(Updater.currentVersion)" + (Updater.diskVersion.map { " · Linux disk \($0)" } ?? ""))
-                .font(.caption2).foregroundStyle(.secondary)
+            Divider()
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.shield").foregroundStyle(.secondary)
+                Text("MacBox \(Updater.currentVersion)" + (Updater.diskVersion.map { " · disk \($0)" } ?? ""))
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
         }
-        .padding(.horizontal, 12).padding(.bottom, 10)
+        .padding(.horizontal, 12).padding(.vertical, 10)
     }
 }
 
@@ -122,48 +137,81 @@ struct GetReadyView: View {
     @ObservedObject var installer: ImageInstaller
 
     var body: some View {
-        VStack(spacing: 16) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 112, height: 112)
-            Text("Welcome to MacBox").font(.largeTitle.bold())
-            Text("MacBox gives you a private computer inside your Mac. Anything you run in it is locked away from your own files, passwords and accounts.")
-                .multilineTextAlignment(.center).frame(maxWidth: 460).foregroundStyle(.secondary)
+        ScrollView {
+            VStack(spacing: 28) {
+                VStack(spacing: 12) {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 104, height: 104)
+                    Text("Welcome to MacBox").font(.system(size: 34, weight: .bold))
+                    Text("A private computer inside your Mac. Anything you run in it stays locked away from your files, passwords and accounts.")
+                        .font(.title3).multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 540)
+                }
+                HStack(alignment: .top, spacing: 12) {
+                    FeatureTile(icon: "lock.shield", title: "Walled off", text: "Each box is a separate virtual machine. It can't see your Mac.")
+                    FeatureTile(icon: "network.badge.shield.half.filled", title: "Your internet rules", text: "Off, normal, or only through your VPN with a kill switch.")
+                    FeatureTile(icon: "arrow.counterclockwise", title: "Erase anytime", text: "Something went wrong? Erase the box. Your Mac is untouched.")
+                }
+                .frame(maxWidth: 760)
 
-            switch installer.phase {
-            case .idle:
-                Button("Get started") { Task { await installer.install() } }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                Text("One-time download of a ready-made Linux desktop, about 1 GB. After that, new boxes open in about a minute.").font(.caption).foregroundStyle(.secondary)
-            case .downloading(let f):
-                ProgressView(value: f) { Text("Downloading… \(Int(f * 100))%") }.frame(width: 320)
-            case .verifying:
-                ProgressView("Checking the download…")
-            case .unpacking:
-                ProgressView("Getting things ready…")
-            case .done:
-                Text("Ready!")
-            case .failed(let message):
-                Text(message).foregroundStyle(.red).multilineTextAlignment(.center).frame(maxWidth: 460)
-                Button("Try again") { Task { await installer.install() } }
-                    .buttonStyle(.borderedProminent)
+                Card {
+                    VStack(alignment: .leading, spacing: 10) {
+                        switch installer.phase {
+                        case .idle:
+                            Text("Get the Linux desktop").font(.headline)
+                            Text("One-time download, about 1 GB. After that, new boxes open in about a minute.")
+                                .font(.callout).foregroundStyle(.secondary)
+                            Button { Task { await installer.install() } } label: {
+                                Label("Get started", systemImage: "arrow.down.circle")
+                            }
+                            .buttonStyle(PrimaryButtonStyle()).padding(.top, 4)
+                        case .downloading(let f):
+                            Text("Downloading the Linux desktop…").font(.headline)
+                            ProgressView(value: f)
+                            Text("\(Int(f * 100))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        case .verifying:
+                            Text("Checking the download…").font(.headline)
+                            ProgressView()
+                        case .unpacking:
+                            Text("Getting things ready…").font(.headline)
+                            ProgressView()
+                        case .done:
+                            Label("Ready", systemImage: "checkmark.circle.fill").font(.headline).foregroundStyle(.green)
+                        case .failed(let message):
+                            Notice(kind: .problem, icon: "exclamationmark.triangle.fill", title: "The download didn't finish", message: message)
+                            Button("Try again") { Task { await installer.install() } }.buttonStyle(PrimaryButtonStyle())
+                        }
+                    }
+                }
+                .frame(maxWidth: 520)
             }
+            .padding(48)
+            .frame(maxWidth: .infinity)
         }
-        .padding(40)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
 struct WelcomeView: View {
     var onCreate: () -> Void
     var body: some View {
-        VStack(spacing: 14) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
-            Text("Make your first safe box").font(.title.bold())
-            Text("A safe box is a separate computer that lives inside this window. Open websites, run apps or try risky files there. If anything goes wrong, erase the box and your Mac is untouched.")
-                .multilineTextAlignment(.center).frame(maxWidth: 460).foregroundStyle(.secondary)
-            Button("Create a safe box", action: onCreate)
-                .buttonStyle(.borderedProminent).controlSize(.large)
+        ScrollView {
+            VStack(spacing: 28) {
+                VStack(spacing: 12) {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 88, height: 88)
+                    Text("Create your first safe box").font(.system(size: 30, weight: .bold))
+                    Text("A safe box is a separate computer inside this window. Browse, run apps, try risky files or let an AI agent work, without risking your Mac.")
+                        .font(.title3).multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 560)
+                }
+                Button(action: onCreate) { Label("Create a safe box", systemImage: "plus") }
+                    .buttonStyle(PrimaryButtonStyle())
+                HStack(alignment: .top, spacing: 12) {
+                    FeatureTile(icon: "folder.badge.minus", title: "Nothing shared by default", text: "Share one folder only if you want to. Your passwords and keys never go in.")
+                    FeatureTile(icon: "arrow.up.left.and.arrow.down.right", title: "Feels like a real computer", text: "Full screen, sharp text, and Mac shortcuts like Cmd+C and Cmd+V.")
+                    FeatureTile(icon: "sparkles", title: "Ready for AI agents", text: "Python, Node and Git are already installed for coding agents.")
+                }
+                .frame(maxWidth: 760)
+            }
+            .padding(48)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -172,22 +220,20 @@ struct SidebarRow: View {
     @ObservedObject var runner: VMRunner
 
     var body: some View {
-        HStack {
-            Circle().fill(color).frame(width: 9, height: 9)
-            VStack(alignment: .leading) {
-                Text(sandbox.name)
-                Text(statusText(runner.state)).font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 10) {
+            BoxIcon(state: runner.state, size: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(sandbox.name).font(.body.weight(.medium)).lineLimit(1)
+                HStack(spacing: 4) {
+                    Circle().fill(Theme.color(for: runner.state)).frame(width: 6, height: 6)
+                    Text(statusText(runner.state))
+                    Text("·")
+                    Image(systemName: !sandbox.networkEnabled ? "wifi.slash" : (sandbox.useVPN == true ? "lock.shield" : "globe"))
+                }
+                .font(.caption).foregroundStyle(.secondary)
             }
         }
-    }
-
-    private var color: Color {
-        switch runner.state {
-        case .running: return .green
-        case .starting, .stopping: return .orange
-        case .error: return .red
-        case .stopped: return .gray
-        }
+        .padding(.vertical, 3)
     }
 }
 
@@ -230,6 +276,8 @@ struct CreateSandboxView: View {
     @State private var vpnProfile: VPNProfile?
     @State private var power: Power = .standard
     @State private var clipboard = false
+    @State private var sound = true
+    @State private var microphone = false
     @State private var startFullScreen = true
     @State private var allowAdmin = false
     @State private var errorText: String?
@@ -293,6 +341,15 @@ struct CreateSandboxView: View {
                     }
                     Text("If you pick optional extra apps, the first start uses the normal internet briefly to download them.")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+
+                section("Sound") {
+                    Toggle("Play sound through my Mac's speakers", isOn: $sound)
+                    Toggle("Allow the microphone", isOn: $microphone)
+                    Text(microphone
+                         ? "Apps in the box can hear you. macOS will ask for permission the first time."
+                         : "The box can't hear you. (Most private)")
+                        .font(.caption).foregroundStyle(microphone ? .orange : .secondary)
                 }
 
                 section("4. Copy and paste") {
@@ -366,6 +423,8 @@ struct CreateSandboxView: View {
         s.networkEnabled = internet != .off
         s.useVPN = internet == .vpn
         s.clipboard = clipboard
+        s.sound = sound
+        s.microphone = microphone
         s.startFullScreen = startFullScreen
         if internet == .vpn {
             guard let vpn = vpnProfile else { errorText = "Import your VPN file first (step 3)."; return }
@@ -403,7 +462,16 @@ struct CreateSandboxView: View {
 
 // MARK: - Detail
 
-enum DetailTab: String, CaseIterable { case screen = "Screen", safety = "Safety", activity = "Activity" }
+enum DetailTab: String, CaseIterable {
+    case screen = "Screen", safety = "Safety", activity = "Activity"
+    var icon: String {
+        switch self {
+        case .screen: return "display"
+        case .safety: return "checkmark.shield"
+        case .activity: return "list.bullet.rectangle"
+        }
+    }
+}
 
 struct SandboxDetailView: View {
     @EnvironmentObject var store: SandboxStore
@@ -507,11 +575,17 @@ struct SandboxDetailView: View {
     private var normalLayout: some View {
         VStack(spacing: 0) {
             header
-            Divider()
-            Picker("", selection: $tab) {
-                ForEach(DetailTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            HStack {
+                Picker("", selection: $tab) {
+                    ForEach(DetailTab.allCases, id: \.self) { t in
+                        Label(t.rawValue, systemImage: t.icon).tag(t)
+                    }
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 360)
+                Spacer()
             }
-            .pickerStyle(.segmented).padding(10)
+            .padding(.horizontal, 20).padding(.bottom, 12)
+            Divider()
 
             Group {
                 switch tab {
@@ -536,15 +610,21 @@ struct SandboxDetailView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack {
-            VStack(alignment: .leading) {
-                Text(sandbox.name).font(.title2.bold())
-                Text(statusText(runner.state)).foregroundStyle(.secondary)
+        HStack(alignment: .center, spacing: 12) {
+            BoxIcon(state: runner.state, size: 44)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(sandbox.name).font(.title2.weight(.bold)).lineLimit(1)
+                    StatusPill(state: runner.state)
+                }
+                BoxChips(sandbox: sandbox)
             }
             Spacer()
             if idle {
-                Button(firstRun ? "Set up and start" : "Turn on") { runner.start(sandbox) }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
+                Button { runner.start(sandbox) } label: {
+                    Label(firstRun ? "Set up and start" : "Turn on", systemImage: "power")
+                }
+                .buttonStyle(PrimaryButtonStyle())
             } else if runner.state == .starting {
                 ProgressView().controlSize(.small)
                 Text("Starting…").foregroundStyle(.secondary)
@@ -571,6 +651,16 @@ struct SandboxDetailView: View {
                     Button((sandbox.networkEnabled && sandbox.useVPN == true ? "✓ " : "") + "Through VPN") {
                         if VPNProfile.load(for: sandbox.id) == nil { openVPNSettings() } else { setInternet(.vpn) }
                     }
+                }.disabled(!idle)
+                Button((sandbox.sound != false ? "✓ " : "") + "Sound") {
+                    var s = sandbox
+                    s.sound = sandbox.sound == false
+                    try? store.update(s)
+                }.disabled(!idle)
+                Button((sandbox.microphone == true ? "✓ " : "") + "Allow the microphone") {
+                    var s = sandbox
+                    s.microphone = !(s.microphone ?? false)
+                    try? store.update(s)
                 }.disabled(!idle)
                 Button((sandbox.clipboard == true ? "✓ " : "") + "Allow copy and paste") {
                     var s = sandbox
@@ -607,10 +697,11 @@ struct SandboxDetailView: View {
                 Divider()
                 Button("Erase and start fresh…") { confirmReset = true }.disabled(!idle)
                 Button("Delete…", role: .destructive) { confirmDelete = true }.disabled(!idle)
-            } label: { Image(systemName: "ellipsis.circle") }
-            .menuStyle(.borderlessButton).frame(width: 30)
+            } label: { Image(systemName: "ellipsis.circle").font(.title3) }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 34)
+            .help("Box settings")
         }
-        .padding()
+        .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)
     }
 
     // MARK: Tabs
@@ -618,20 +709,16 @@ struct SandboxDetailView: View {
     private var screenTab: some View {
         VStack(spacing: 0) {
             if runner.state == .running && firstRun && runner.setupFailed {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Setup could not finish. The box could not download its apps, usually because there is no internet connection.",
-                          systemImage: "exclamationmark.triangle.fill").font(.callout.bold()).foregroundStyle(.red)
-                    Text("Check your Mac's internet, then choose Force off, then the ⋯ menu, then \"Erase and start fresh\", and set up again.")
-                        .font(.caption)
-                }
-                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.red.opacity(0.12))
+                Notice(kind: .problem, icon: "exclamationmark.triangle.fill",
+                       title: "Setup could not finish",
+                       message: "The box couldn't download its apps, usually because there's no internet. Check your Mac's connection, then Force off, ⋯ → Erase and start fresh, and set up again.")
+                    .padding(.horizontal, 16).padding(.top, 12)
             } else if runner.state == .running && firstRun {
-                VStack(alignment: .leading, spacing: 6) {
+                Notice(kind: .info, icon: "arrow.down.circle", title: "Installing your extra apps") {
                     if let p = runner.setupProgress {
-                        ProgressView(value: p) { Text("Installing your extra apps… \(Int(p * 100))%").font(.callout.bold()) }
+                        ProgressView(value: p) { Text("\(Int(p * 100))%").font(.caption.monospacedDigit()) }
                     } else {
-                        ProgressView { Text("Downloading and preparing… (the percentage appears soon)").font(.callout.bold()) }
+                        ProgressView { Text("Downloading and preparing… the percentage appears soon").font(.caption) }
                     }
                     if let started = runner.startedAt {
                         TimelineView(.periodic(from: .now, by: 15)) { ctx in
@@ -642,51 +729,58 @@ struct SandboxDetailView: View {
                     Text("This only happens once, for the extra apps you picked. The box restarts by itself when done. Please keep MacBox open.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.15))
+                .padding(.horizontal, 16).padding(.top, 12)
             }
             if runner.state == .running && sandbox.netMode == "vpn" {
-                vpnBanner
+                vpnBanner.padding(.horizontal, 16).padding(.top, 12)
             }
             ZStack {
                 if let vm = runner.virtualMachine {
                     VMDisplay(virtualMachine: vm, sharesClipboard: sandbox.clipboard == true)
                 } else {
-                    VStack(spacing: 10) {
-                        Image(systemName: "power").font(.largeTitle).foregroundStyle(.secondary)
-                        Text("This box is off.").foregroundStyle(.secondary)
-                        Text(firstRun ? "Click \"Set up and start\" to begin." : "Click \"Turn on\". The desktop appears in about a minute.")
-                            .font(.caption).foregroundStyle(.secondary)
+                    VStack(spacing: 16) {
+                        ZStack {
+                            Circle().fill(Theme.accent.opacity(0.10)).frame(width: 120, height: 120)
+                            BoxIcon(state: runner.state, size: 64)
+                        }
+                        Text(runner.state == .starting ? "Starting \(sandbox.name)…" : "\(sandbox.name) is off")
+                            .font(.title2.weight(.semibold))
+                        Text(firstRun ? "Click Set up and start. Your extra apps install once, then the desktop appears."
+                                      : "Turn it on and the desktop appears in about a minute.")
+                            .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
+                        if idle {
+                            Button { runner.start(sandbox) } label: {
+                                Label(firstRun ? "Set up and start" : "Turn on", systemImage: "power")
+                            }
+                            .buttonStyle(PrimaryButtonStyle())
+                        } else if runner.state == .starting {
+                            ProgressView().controlSize(.regular)
+                        }
                         if let e = runner.lastError ?? errorText {
-                            Text(e).foregroundStyle(.red).multilineTextAlignment(.center).padding(.horizontal, 40)
+                            Notice(kind: .problem, icon: "exclamationmark.triangle.fill", title: "Something went wrong", message: e)
+                                .frame(maxWidth: 480)
                         }
                     }
+                    .padding(32)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black.opacity(0.06))
+            .background(runner.virtualMachine == nil ? Color(nsColor: .windowBackgroundColor) : Color.black)
         }
     }
 
     @ViewBuilder
     private var vpnBanner: some View {
         let name = VPNProfile.load(for: sandbox.id)?.name ?? "VPN"
-        HStack(alignment: .top, spacing: 8) {
-            switch runner.vpnStatus {
-            case .connected:
-                Label("Connected through \(name)", systemImage: "lock.shield.fill")
-                    .font(.callout.bold()).foregroundStyle(.green)
-            case .problem(let msg):
-                Label(msg, systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout).foregroundStyle(.red)
-            default:
-                ProgressView().controlSize(.small)
-                Text("Connecting to \(name)… The box has no internet until the VPN is up.").font(.callout)
-            }
-            Spacer()
+        switch runner.vpnStatus {
+        case .connected:
+            Notice(kind: .success, icon: "lock.shield.fill", title: "Connected through \(name)")
+        case .problem(let msg):
+            Notice(kind: .problem, icon: "exclamationmark.triangle.fill", title: "VPN problem", message: msg)
+        default:
+            Notice(kind: .info, icon: "lock.shield", title: "Connecting to \(name)…",
+                   message: "The box has no internet until the VPN is up.")
         }
-        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.blue.opacity(0.08))
     }
 
     private var vpnSheet: some View {
@@ -750,6 +844,10 @@ struct SandboxDetailView: View {
                     Text("Admin rights were switched on for this box before, so a program could have changed it. For a guaranteed VPN kill switch, use ⋯ → Erase and start fresh with admin rights off.")
                         .font(.caption).foregroundStyle(.orange)
                 }
+                row("speaker.wave.2", "Sound",
+                    (sandbox.sound != false ? "Plays through your Mac's speakers." : "Off.")
+                    + (sandbox.microphone == true ? " The microphone is on: apps in the box can hear you." : " No microphone."),
+                    good: sandbox.microphone != true)
                 row("doc.on.clipboard", "Copy and paste",
                     sandbox.clipboard == true ? "Shared both ways with your Mac. Turn off from the ⋯ menu when you don't need it." : "The box can't read your clipboard. Cmd+V still types your clipboard into the box, only when you press it.",
                     good: sandbox.clipboard != true)
@@ -757,7 +855,9 @@ struct SandboxDetailView: View {
             }
             if sandbox.hasSharedFolder {
                 Section("Where your shared folder appears inside the box") {
-                    Text("In the box, open the Shared folder in your home folder.")
+                    Text(sandbox.projectReadOnly
+                         ? "In the box, open the Shared folder in your home folder. It's read-only, so downloads stay inside the box."
+                         : "In the box, open the Shared folder in your home folder. Downloads, Documents, Pictures, Music and Videos are saved there too, so they land in \(URL(fileURLWithPath: sandbox.projectPath).lastPathComponent) on your Mac.")
                 }
             }
             Section("Good to know") {

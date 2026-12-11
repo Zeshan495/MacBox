@@ -101,6 +101,59 @@ apply_display() {
 }
 apply_display
 
+# Shared folder. The Mac's files show up owned by your Mac user, which the box's user isn't,
+# so the box couldn't save there. bindfs maps your Mac user to the box's user. When the folder
+# can be written to, the box's Downloads, Documents, Pictures, Music and Videos live inside it,
+# so everything you save ends up in the shared folder on your Mac.
+link_user_dirs() {   # on | off
+  runuser -u agent -- env WANT="$1" /bin/sh -c '
+    for d in Downloads Documents Pictures Music Videos; do
+      h="$HOME/$d"; t="$HOME/Shared/$d"
+      if [ "$WANT" = on ]; then
+        mkdir -p "$t" || continue
+        if [ -d "$h" ] && [ ! -L "$h" ]; then
+          for f in "$h"/* "$h"/.[!.]*; do [ -e "$f" ] && mv -n "$f" "$t"/; done
+          rmdir "$h" 2>/dev/null || continue
+        fi
+        [ -L "$h" ] || ln -s "$t" "$h"
+      else
+        [ -L "$h" ] && rm -f "$h"
+        mkdir -p "$h"
+      fi
+    done' 2>/dev/null || true
+}
+setup_share() {
+  SHARE="$(tr -dc 'a-z' < /run/macbox/share 2>/dev/null)"
+  HU="$(tr -dc '0-9' < /run/macbox/hostuid 2>/dev/null)"
+  HG="$(tr -dc '0-9' < /run/macbox/hostgid 2>/dev/null)"
+  id agent >/dev/null 2>&1 || return 0
+  sed -i '\#^workspace /home/agent/Shared virtiofs#d' /etc/fstab 2>/dev/null || true
+  mountpoint -q /home/agent/Shared && umount -l /home/agent/Shared
+  mountpoint -q /mnt/macbox-share && umount -l /mnt/macbox-share
+  install -d -o agent -g agent /home/agent/Shared
+  if [ -z "$SHARE" ]; then link_user_dirs off; return 0; fi
+  install -d -m 0700 /mnt/macbox-share
+  modprobe virtiofs 2>/dev/null || true
+  if ! mount -t virtiofs workspace /mnt/macbox-share; then link_user_dirs off; return 0; fi
+  if command -v bindfs >/dev/null 2>&1 && [ -n "$HU" ] && [ -n "$HG" ]; then
+    AU="$(id -u agent)"; AG="$(id -g agent)"
+    systemd-run --no-block --unit=macbox-share bindfs -f -o allow_other \
+      --map="$HU/$AU:@$HG/@$AG" /mnt/macbox-share /home/agent/Shared 2>/dev/null || true
+    i=0
+    until mountpoint -q /home/agent/Shared || [ "$i" -ge 15 ]; do i=$((i+1)); sleep 1; done
+  else
+    # Older disk without bindfs: mount directly (saving may not be allowed there).
+    umount /mnt/macbox-share 2>/dev/null
+    mount -t virtiofs workspace /home/agent/Shared 2>/dev/null || true
+  fi
+  if [ "$SHARE" = rw ] && mountpoint -q /home/agent/Shared && runuser -u agent -- test -w /home/agent/Shared; then
+    link_user_dirs on
+  else
+    link_user_dirs off
+  fi
+}
+setup_share
+
 # Mac keyboard: the Command key works like Ctrl inside the box, so Cmd+C / Cmd+V / Cmd+Z /
 # Cmd+A / Cmd+F ... behave like on a Mac. The real Control key still works as Control.
 mkdir -p /etc/X11/xorg.conf.d

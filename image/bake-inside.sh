@@ -9,6 +9,10 @@ PACKAGES=(
   lightdm lightdm-gtk-greeter dbus-x11 dbus-user-session libpam-systemd fonts-dejavu
   # apps
   firefox-esr
+  # sound (PipeWire, works with Firefox and other apps) and a volume control in the panel
+  pipewire pipewire-pulse pipewire-alsa wireplumber xfce4-pulseaudio-plugin pavucontrol
+  # shared folder: map the Mac user to the box user so files can be saved there
+  bindfs
   # copy and paste with the Mac (only active when the user allows it for a box)
   spice-vdagent
   # network + privacy
@@ -36,7 +40,7 @@ groupadd -rf autologin
 useradd -m -s /bin/bash -G autologin,systemd-journal agent
 passwd -l agent
 install -d -o agent -g agent /home/agent/Shared
-echo 'workspace /home/agent/Shared virtiofs defaults,nofail 0 0' >> /etc/fstab
+# The shared folder is mounted by MacBox's policy at every boot (see image/policy/policy.sh).
 
 chown root:root /etc/sudoers.d/90-macbox-agent
 chmod 0440 /etc/sudoers.d/90-macbox-agent

@@ -58,6 +58,12 @@ enum CloudInit {
             mode = "off"
         }
         files["mode"] = mode
+        // Shared folder: lets the box map it to your Mac user and put Downloads etc. inside it.
+        if s.hasSharedFolder {
+            files["share"] = s.projectReadOnly ? "ro\n" : "rw\n"
+            files["hostuid"] = "\(getuid())\n"
+            files["hostgid"] = "\(getgid())\n"
+        }
         // Admin only in Normal internet mode, and never for a box meant to use a VPN (not even during setup).
         if mode == "direct", s.allowAdmin == true, s.networkEnabled, s.useVPN != true { files["admin"] = "1\n" }
         files["scale"] = "\(scale == 2 ? 2 : 1)\n"

@@ -43,6 +43,10 @@ check "desktop user not in sudo group" sh -c '! id -nG agent | grep -qw sudo'
 check "desktop user has no usable password" sh -c 'passwd -S agent | grep -q " L "'
 check "can log back in after logging out (no password needed)" sh -c 'id -nG agent | grep -qw nopasswdlogin && grep -q nopasswdlogin /etc/pam.d/lightdm'
 check "shared folder mount point" test -d /home/agent/Shared
+check "sound system installed" sh -c 'command -v pipewire && command -v wireplumber'
+check "volume control installed" command -v pavucontrol
+check "shared-folder user mapping installed" command -v bindfs
+check "no shared folder: normal Downloads folder" sh -c '[ -d /home/agent/Downloads ] && [ ! -L /home/agent/Downloads ]'
 check "Mac keyboard shortcuts set up" grep -q altwin:ctrl_win /etc/X11/xorg.conf.d/90-macbox-keyboard.conf
 
 # Screen scaling written by the policy, as the desktop user

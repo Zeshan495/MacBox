@@ -14,5 +14,6 @@
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>Lets a safe box use your microphone, only if you switch the microphone on for that box.</string>
 </dict>
 </plist>

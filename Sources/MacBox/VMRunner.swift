@@ -260,6 +260,24 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
 
         config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
 
+        // Sound: speakers on unless switched off; microphone only if switched on.
+        if s.sound != false || s.microphone == true {
+            let audio = VZVirtioSoundDeviceConfiguration()
+            var streams: [VZVirtioSoundDeviceStreamConfiguration] = []
+            if s.sound != false {
+                let out = VZVirtioSoundDeviceOutputStreamConfiguration()
+                out.sink = VZHostAudioOutputStreamSink()
+                streams.append(out)
+            }
+            if s.microphone == true {
+                let input = VZVirtioSoundDeviceInputStreamConfiguration()
+                input.source = VZHostAudioInputStreamSource()
+                streams.append(input)
+            }
+            audio.streams = streams
+            config.audioDevices = [audio]
+        }
+
         // Two-way copy and paste: only if the user switched it on for this box.
         if s.clipboard == true {
             let console = VZVirtioConsoleDeviceConfiguration()
@@ -271,7 +289,7 @@ final class VMRunner: NSObject, ObservableObject, VZVirtualMachineDelegate {
             console.ports[0] = port
             config.consoleDevices = [console]
         }
-        // Deliberately NOT added: audio, USB passthrough, bridged networking, vsock listeners,
+        // Deliberately NOT added: USB passthrough, bridged networking, vsock listeners,
         // or any additional directory shares.
         return config
     }

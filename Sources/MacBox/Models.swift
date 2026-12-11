@@ -28,6 +28,10 @@ struct SandboxConfig: Codable, Identifiable, Hashable {
     var displayScale: Int? = nil
     /// Open the box full screen, like a real computer, when it is turned on.
     var startFullScreen: Bool? = nil
+    /// Sound from the box through the Mac's speakers (nil = on).
+    var sound: Bool? = nil
+    /// The box may use the Mac's microphone. Off by default.
+    var microphone: Bool? = nil
     /// Admin rights (sudo) for the desktop user, only in Normal internet mode. Off by default.
     var allowAdmin: Bool? = nil
     /// True once admin rights were ever on for this disk. Anything with admin rights could have
