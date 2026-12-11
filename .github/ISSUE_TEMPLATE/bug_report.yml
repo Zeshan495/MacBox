@@ -1,0 +1,44 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Security problem? Please report it privately instead (Security tab → Report a vulnerability)."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Create a box with ...\n2. Turn it on\n3. ..."
+  - type: input
+    id: version
+    attributes:
+      label: MacBox version
+      description: Shown at the bottom of the sidebar
+      placeholder: "1.0.0 · disk 3fa2c91e"
+    validations:
+      required: true
+  - type: dropdown
+    id: mac
+    attributes:
+      label: Mac
+      options: [Apple Silicon (M1/M2/M3/M4), Intel]
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "15.2"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or logs
+      description: The box's Activity tab → Technical log can help. Remove anything private.

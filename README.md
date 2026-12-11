@@ -138,6 +138,9 @@ open build/MacBox.app
 
 Releases: push a tag like `v0.9.0`. The workflow runs the unit tests and builds the universal app, bakes both Linux disks on native ARM and Intel runners, **boots each disk four times (Normal with admin rights, OpenVPN, WireGuard, internet off) and runs 25+ checks inside it** (desktop and re-login, no SSH, admin rights only when allowed, internet and DNS, VPN kill switch for both VPN types, IPv6 block, locked mode, screen scaling) via [scripts/test-disk.sh](scripts/test-disk.sh), and only then publishes everything to GitHub Releases.
 
+## Contributing
+MacBox is open source and contributions are welcome: bug reports, ideas, docs and code. Start with [CONTRIBUTING.md](CONTRIBUTING.md), look for issues labelled **good first issue**, and please follow the [code of conduct](CODE_OF_CONDUCT.md). Security problems: see [SECURITY.md](SECURITY.md).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem (private)
+    url: https://github.com/Zeshan495/MacBox/security/advisories/new
+    about: Please don't report security problems in public issues.
+  - name: Questions and ideas
+    url: https://github.com/Zeshan495/MacBox/discussions
+    about: Ask questions and discuss ideas with the community.
